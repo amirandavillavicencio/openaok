@@ -93,7 +93,11 @@ Core::Fixed32 NearestDropSite(const Turn& turn, Core::ResourceType type, const V
     for (const Census::Site& site : turn.census->buildings) {
         if (!ECS::DropSites::Accepts(site.unit_id, type)) continue;
         if (!town && site.unit_id == town_center) continue;
-        const auto ground = ECS::Buildings::FootprintBounds(Where(registry, site.entity), site.unit_id);
+        // Build orders queued earlier in this AI pass have a census entry,
+        // but no ECS entity yet. Such an order is not an existing drop site.
+        const auto* transform = registry.try_get<ECS::Components::Transform>(site.entity);
+        if (transform == nullptr) continue;
+        const auto ground = ECS::Buildings::FootprintBounds(transform->position, site.unit_id);
         best = std::min(best, ground.DistanceFrom(at));
     }
     return best;

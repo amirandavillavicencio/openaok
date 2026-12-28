@@ -7,6 +7,11 @@
 #include "ecs/Diplomacy.h"
 #include "save/Save.h"
 #include "ai/Brain.h"
+#include "ai/Census.h"
+#include "ai/Catalog.h"
+#include "ai/Placement.h"
+#include "ai/Interpreter.h"
+#include "ecs/Vision.h"
 #include "ecs/components/Identity.h"
 #include "ecs/components/Owner.h"
 #include "ecs/components/Relic.h"
@@ -34,6 +39,22 @@ bool CheckVictoryIntegrity() {
             }
         }
         expect(found, "real-ai-resignation-constant-loaded");
+        auto census = AI::Take(sim.GetRegistry(), 2);
+        const int camp = AI::Catalog::DropSite(sim.GetRegistry(), 2, Core::ResourceType::Wood);
+        census.buildings.push_back({entt::null, camp, false, false});
+        AI::Mind mind;
+        mind.sn[static_cast<size_t>(AI::Lang::SN::CampMaxDistance)] = 50;
+        mind.sn[static_cast<size_t>(AI::Lang::SN::MaximumTownSize)] = 50;
+        AI::Turn turn;
+        turn.registry = &sim.GetRegistry();
+        turn.grid = &sim.GetGrid();
+        turn.census = &census;
+        turn.mind = &mind;
+        turn.setup = &sim.Setup();
+        turn.player = 2;
+        ECS::Vision::ToggleExploreAll(sim.GetRegistry(), 2);
+        int x = 0, y = 0;
+        expect(camp >= 0 && AI::Placement::Site(turn, camp, false, x, y), "queued-drop-site-has-no-transform");
     }
     {
         auto setup = Core::DefaultSetup();
