@@ -146,7 +146,15 @@ Core::PlayerId CountWonders(const entt::registry& registry, State& state, int32_
 
 // The player whose side holds every relic on the map in its monasteries, or
 // none.
-Core::PlayerId RelicHolder(const entt::registry& registry, const State& state) {
+// Count of relics across the map, cached in the registry context and
+// refreshed once per second so standard games with 200k+ map entities do not
+// scan every Identity component 60 times a second once a relic is garrisoned.
+struct RelicCache {
+    int total = -1;
+    int32_t refresh_ms = 0;
+};
+
+Core::PlayerId RelicHolder(entt::registry& registry, const State& state, int32_t dt_ms) {
     if (state.relic_id < 0) return 0;
     int held = 0;
     Core::PlayerId holder = 0;
@@ -161,12 +169,18 @@ Core::PlayerId RelicHolder(const entt::registry& registry, const State& state) {
     }
     // Counted only when some are held: with none, nobody holds them all.
     if (held == 0) return 0;
-    int total = 0;
-    auto relics = registry.view<const Components::Identity>();
-    for (auto e : relics) {
-        if (relics.get<const Components::Identity>(e).unit_id == state.relic_id) ++total;
+    RelicCache& cache = registry.ctx().emplace<RelicCache>();
+    cache.refresh_ms -= dt_ms;
+    if (cache.total < 0 || cache.refresh_ms <= 0 || held > cache.total) {
+        int total = 0;
+        auto relics = registry.view<const Components::Identity>();
+        for (auto e : relics) {
+            if (relics.get<const Components::Identity>(e).unit_id == state.relic_id) ++total;
+        }
+        cache.total = total;
+        cache.refresh_ms = 1000;
     }
-    return held == total ? holder : 0;
+    return held == cache.total ? holder : 0;
 }
 
 // The players still in the game, in seat order.
@@ -322,7 +336,9 @@ void Setup(entt::registry& registry, const Core::GameSetup& setup) {
 bool HasKing(const entt::registry& registry, Core::PlayerId player) {
     const State* state = registry.ctx().find<State>();
     if (state == nullptr || state->king_id < 0) return false;
-    auto kings = registry.view<const Components::Identity, const Components::Owner>();
+    // Kings always have Health, so including Health skips trees/resources.
+    auto kings = registry.view<const Components::Identity, const Components::Owner,
+                               const Components::Health>();
     for (auto k : kings) {
         if (kings.get<const Components::Identity>(k).unit_id != state->king_id) continue;
         if (kings.get<const Components::Owner>(k).player_id != player) continue;
@@ -380,7 +396,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
             Win(registry, *state, wonder);
             return;
         }
-        const Core::PlayerId relics = RelicHolder(registry, *state);
+        const Core::PlayerId relics = RelicHolder(registry, *state, dt_ms);
         if (CountRelics(registry, relics, state->outcome.relic_holder, state->outcome.relic_ms,
                         Core::VictoryYears(state->setup, false), dt_ms)) {
             Win(registry, *state, relics);

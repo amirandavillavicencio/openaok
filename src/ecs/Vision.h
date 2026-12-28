@@ -58,6 +58,13 @@ struct Map {
     std::vector<Seer> flares_now;                // this tick's, compared with the above
     uint32_t pass = 0;
     bool shared = false;                         // whether `visible` was last made with shared sight
+    // Dirty tile tracking so shared sight (Cartography/Spies) only updates
+    // tiles whose visibility changed each tick instead of scanning the full map.
+    std::vector<uint32_t> dirty_tiles;
+    std::vector<uint32_t> dirty_stamp;
+    uint32_t dirty_gen = 0;
+    std::vector<uint16_t> last_sees;
+    std::vector<uint16_t> last_knows;
 };
 
 // `reveal` is the lobby's choice: fog as normal, the map explored from the

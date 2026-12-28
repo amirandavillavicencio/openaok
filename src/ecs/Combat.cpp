@@ -357,40 +357,56 @@ void CallForHelp(entt::registry& registry, const Physics::Grid& grid, entt::enti
     const bool gaia = OwnerOf(registry, attacker) == Core::PLAYER_GAIA;
     const auto& here = registry.get<Components::Transform>(victim).position;
     const Core::Fixed32 near = kAggressiveHelpMost + kFarthestExtents;
-    std::vector<entt::entity> helpers;
-    auto fighters = registry.view<Combat, Components::Transform, Components::Owner>();
-    for (auto e : fighters) {
-        // Where it stands first: nearly every fighter is elsewhere.
-        const auto& at = fighters.get<Components::Transform>(e).position;
-        if (Core::FixedMath::Abs(at.x - here.x) > near || Core::FixedMath::Abs(at.y - here.y) > near) continue;
-        if (e == victim || e == attacker || !Alive(registry, e) || IsBuilding(registry, e)) continue;
-        if (!Friendly(registry, victim, e) || !Friendly(registry, e, victim)) continue;
-        const auto& combat = fighters.get<Combat>(e);
-        if (combat.state != CombatState::Idle || combat.stance == Components::Stance::NoAttack) continue;
-        if (const auto* path = registry.try_get<Components::Path>(e); path != nullptr && path->has_goal) continue;
+    static std::vector<entt::entity> helpers;
+    helpers.clear();
+    auto consider = [&](entt::entity e) {
+        const auto* combat = registry.try_get<Combat>(e);
+        if (combat == nullptr) return;
+        const auto* tf = registry.try_get<Components::Transform>(e);
+        if (tf == nullptr || !registry.all_of<Components::Owner>(e)) return;
+        const auto& at = tf->position;
+        if (Core::FixedMath::Abs(at.x - here.x) > near || Core::FixedMath::Abs(at.y - here.y) > near) return;
+        if (e == victim || e == attacker || !Alive(registry, e) || IsBuilding(registry, e)) return;
+        if (!Friendly(registry, victim, e) || !Friendly(registry, e, victim)) return;
+        if (combat->state != CombatState::Idle || combat->stance == Components::Stance::NoAttack) return;
+        if (const auto* path = registry.try_get<Components::Path>(e); path != nullptr && path->has_goal) return;
         if (const auto* worker = registry.try_get<Components::Worker>(e);
             worker != nullptr && worker->state != Core::UnitState::Idle) {
-            continue;
+            return;
         }
         const R::UnitRules* rules = DefendingRules(registry, e);
-        if (rules == nullptr || NeverHelps(rules->cls)) continue;
-        // Whether it would take the attacker on: a villager anything of
-        // Gaia's but a relic; anything else, of Gaia's, only a predator or
-        // prey, and of a player's what it looks for.
+        if (rules == nullptr || NeverHelps(rules->cls)) return;
         if (IsVillager(registry, e)) {
-            if (!gaia || struck_by->cls == kArtifactClass || struck_by->cls == kRelicClass) continue;
+            if (!gaia || struck_by->cls == kArtifactClass || struck_by->cls == kRelicClass) return;
         } else if (gaia ? struck_by->cls != kPredatorClass && struck_by->cls != kPreyClass
                         : !Search::Holds(Search::Sought(registry, e), struck_by->cls)) {
-            continue;
+            return;
         }
-        // An aggressive one comes from as far as it sees.
-        const Core::Fixed32 reach = combat.stance == Components::Stance::Aggressive
+        const Core::Fixed32 reach = combat->stance == Components::Stance::Aggressive
                                         ? Core::FixedMath::Max(kHelpReach, Core::FixedMath::Min(rules->los, kAggressiveHelpMost))
                                         : kHelpReach;
-        if (Gap(registry, e, victim) > reach) continue;
+        if (Gap(registry, e, victim) > reach) return;
         const R::UnitRules* own = FightingRules(registry, e);
-        if (own == nullptr || !CanReach(registry, grid, e, attacker, *own)) continue;
+        if (own == nullptr || !CanReach(registry, grid, e, attacker, *own)) return;
         helpers.push_back(e);
+    };
+    if (const Navigation::Traffic* traffic = Navigation::TrafficOf(registry)) {
+        const int r = near.ToInt() + 1;
+        const int cx = Physics::TileOf(here.x);
+        const int cy = Physics::TileOf(here.y);
+        const int x0 = std::max(0, cx - r);
+        const int x1 = std::min(traffic->width - 1, cx + r);
+        const int y0 = std::max(0, cy - r);
+        const int y1 = std::min(traffic->height - 1, cy + r);
+        for (int ty = y0; ty <= y1; ++ty) {
+            const size_t row = static_cast<size_t>(ty) * traffic->width;
+            for (int32_t i = traffic->first[row + x0]; i < traffic->first[row + x1 + 1]; ++i) {
+                consider(traffic->bodies[static_cast<size_t>(i)].entity);
+            }
+        }
+    } else {
+        auto fighters = registry.view<Combat, Components::Transform, Components::Owner>();
+        for (auto e : fighters) consider(e);
     }
     for (entt::entity e : helpers) Engage(registry, e, attacker, false);
 }
@@ -769,21 +785,21 @@ constexpr int kBlastTargetOnly = 3;
 // the attacker's own attack against its armour -- all but its own side and
 // its allies, and of Gaia's only what hunts. A mangonel's stone, a missile,
 // is ecs/Missiles'.
-void MeleeBlast(const entt::registry& registry, const Physics::Grid& grid, entt::entity self,
+void MeleeBlast(const entt::registry& registry, const Physics::Grid& grid,
+                const Nearby::Buckets& candidates, entt::entity self,
                 entt::entity target, const R::UnitRules& rules, std::vector<Strike>& blows) {
     if (rules.blast_width.value <= 0 || rules.blast_level < 0 ||
         rules.blast_level >= kBlastTargetOnly) {
         return;
     }
     const auto& centre = registry.get<Components::Transform>(target).position;
-    auto all = registry.view<const Components::Transform, const Components::Health>();
-    for (auto other : all) {
-        if (other == self || other == target || !Alive(registry, other)) continue;
-        if (Friendly(registry, self, other)) continue;
+    Nearby::ForEachNear(candidates, centre, rules.blast_width + kFarthestExtents, [&](entt::entity other) {
+        if (other == self || other == target || !Alive(registry, other)) return;
+        if (Friendly(registry, self, other)) return;
         if (OwnerOf(registry, other) == Core::PLAYER_GAIA && !Hostile(registry, self, other)) {
-            continue;
+            return;
         }
-        const auto& at = all.get<const Components::Transform>(other).position;
+        const auto& at = registry.get<Components::Transform>(other).position;
         Core::Fixed32 apart{};
         if (IsBuilding(registry, other) && registry.all_of<Components::Identity>(other)) {
             apart = Buildings::FootprintBounds(at, registry.get<Components::Identity>(other).unit_id)
@@ -792,15 +808,15 @@ void MeleeBlast(const entt::registry& registry, const Physics::Grid& grid, entt:
             apart = Core::FixedMath::Distance(at.x - centre.x, at.y - centre.y) -
                     Radius(registry, other);
         }
-        if (apart > rules.blast_width) continue;
+        if (apart > rules.blast_width) return;
         const R::UnitRules* defender = DefendingRules(registry, other);
-        if (defender == nullptr) continue;
+        if (defender == nullptr) return;
         blows.push_back({other,
                          Blow(Damage(rules.attacks, rules.attack_count, *defender),
                               LevelOf(registry, grid, self), LevelOf(registry, grid, other),
                               false),
                          self});
-    }
+    });
 }
 
 // A unit that is spent in its blow: the demolition ship (string 26424), known
@@ -1260,7 +1276,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
                                           LevelOf(registry, grid, self),
                                           LevelOf(registry, grid, combat.target), false),
                                      self});
-                    MeleeBlast(registry, grid, self, combat.target, *rules, blows);
+                    MeleeBlast(registry, grid, candidates, self, combat.target, *rules, blows);
                     if (SpentInBlow(*rules)) spent.push_back(self);
                 }
                 break;

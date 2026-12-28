@@ -12,6 +12,7 @@
 #include "ecs/Diplomacy.h"
 #include "ecs/Garrisons.h"
 #include "ecs/Mortality.h"
+#include "ecs/Nearby.h"
 #include "ecs/Players.h"
 #include "ecs/Resources.h"
 #include "ecs/components/Building.h"
@@ -129,13 +130,22 @@ constexpr int kBlastTargetOnly = 3;
 // looked at more closely.
 const Core::Fixed32 kFarthestBody(5);
 
+struct SpatialCache {
+    Nearby::Buckets living;
+    Nearby::Buckets wood;
+    bool living_ready = false;
+    bool wood_ready = false;
+};
+
 // Who a missile coming down at its point hits: its target, if it is still
 // there, aimed true or a near miss alike, or else the first unit standing
 // there that its owner does not regard as an ally, a stray. A blast takes
 // every unit and building in its reach, whosever they are (a mangonel's stone
 // falls on its own side too), and at the lowest levels fells the trees there.
-void Victims(const entt::registry& registry, const Components::Projectile& flight,
-             entt::entity arrow, std::vector<std::pair<entt::entity, bool>>& out,
+void Victims(const entt::registry& registry, const Physics::Grid& grid,
+             const Components::Projectile& flight, entt::entity arrow,
+             SpatialCache& spatial,
+             std::vector<std::pair<entt::entity, bool>>& out,
              std::vector<entt::entity>& felled) {
     const Components::Vector2D at = flight.to;
     auto body = [&](entt::entity e) {
@@ -155,25 +165,39 @@ void Victims(const entt::registry& registry, const Components::Projectile& fligh
         const Core::Fixed32 out = reach + kFarthestBody;
         return Core::FixedMath::Abs(p.x - at.x) > out || Core::FixedMath::Abs(p.y - at.y) > out;
     };
+    auto ensure_living = [&]() {
+        if (spatial.living_ready) return;
+        Nearby::Build(spatial.living,
+                      registry.view<const Components::Transform, const Components::Health>(),
+                      grid.GetWidth(), grid.GetHeight());
+        spatial.living_ready = true;
+    };
 
     if (flight.blast_width.value > 0 && flight.blast_level < kBlastTargetOnly) {
-        auto all = registry.view<const Components::Transform, const Components::Health>();
-        for (auto e : all) {
-            if (far(e, flight.blast_width)) continue;
-            if (e == flight.shooter || !Combat::Alive(registry, e)) continue;
+        ensure_living();
+        Nearby::ForEachNear(spatial.living, at, flight.blast_width + kFarthestBody, [&](entt::entity e) {
+            if (far(e, flight.blast_width)) return;
+            if (e == flight.shooter || !Combat::Alive(registry, e)) return;
             if (near(e, flight.blast_width)) out.emplace_back(e, false);
-        }
+        });
         if (flight.blast_level <= kBlastFellsTrees) {
-            auto trees = registry.view<const Components::Transform, const Components::Resource>();
-            for (auto e : trees) {
-                if (trees.get<const Components::Resource>(e).type != Core::ResourceType::Wood) {
-                    continue;
+            if (!spatial.wood_ready) {
+                auto trees = registry.view<const Components::Transform, const Components::Resource>();
+                Nearby::Build(spatial.wood, trees, grid.GetWidth(), grid.GetHeight(), [&](entt::entity e) {
+                    return trees.get<const Components::Resource>(e).type == Core::ResourceType::Wood;
+                });
+                spatial.wood_ready = true;
+            }
+            Nearby::ForEachNear(spatial.wood, at, flight.blast_width + Core::Fixed32(1), [&](entt::entity e) {
+                const auto& p = registry.get<const Components::Transform>(e).position;
+                if (Core::FixedMath::Abs(p.x - at.x) > flight.blast_width ||
+                    Core::FixedMath::Abs(p.y - at.y) > flight.blast_width) {
+                    return;
                 }
-                const auto& p = trees.get<const Components::Transform>(e).position;
                 if (Core::FixedMath::Distance(p.x - at.x, p.y - at.y) <= flight.blast_width) {
                     felled.push_back(e);
                 }
-            }
+            });
         }
         return;
     }
@@ -183,21 +207,23 @@ void Victims(const entt::registry& registry, const Components::Projectile& fligh
     }
     // A stray: the first standing where it lands that is not on its owner's
     // side; only a blast falls on friends.
-    auto all = registry.view<const Components::Transform, const Components::Health,
-                             const Components::Owner>();
-    for (auto e : all) {
-        if (far(e, Core::Fixed32(0))) continue;
-        if (e == arrow || !Combat::Alive(registry, e)) continue;
-        if (Diplomacy::StanceOf(registry, flight.owner, all.get<const Components::Owner>(e).player_id) ==
-            Diplomacy::Stance::Ally) {
-            continue;
-        }
-        if (registry.all_of<Components::Building>(e)) continue;
-        if (near(e, Core::Fixed32(0))) {
-            out.emplace_back(e, true);
+    ensure_living();
+    bool found = false;
+    Nearby::ForEachNear(spatial.living, at, kFarthestBody, [&](entt::entity e) {
+        if (found) return;
+        const auto* owner = registry.try_get<Components::Owner>(e);
+        if (owner == nullptr) return;
+        if (far(e, Core::Fixed32(0))) return;
+        if (e == arrow || !Combat::Alive(registry, e)) return;
+        if (Diplomacy::StanceOf(registry, flight.owner, owner->player_id) == Diplomacy::Stance::Ally) {
             return;
         }
-    }
+        if (registry.all_of<Components::Building>(e)) return;
+        if (near(e, Core::Fixed32(0))) {
+            out.emplace_back(e, true);
+            found = true;
+        }
+    });
 }
 
 } // namespace
@@ -247,11 +273,18 @@ void Fire(entt::registry& registry, const Physics::Grid& grid, entt::entity shoo
 }
 
 void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
-    std::vector<entt::entity> landed;
-    std::vector<std::pair<int, Components::Vector2D>> bursts;
-    std::vector<Landing> hits;
-    std::vector<std::pair<entt::entity, bool>> victims;
-    std::vector<entt::entity> felled;
+    static std::vector<entt::entity> landed;
+    static std::vector<std::pair<int, Components::Vector2D>> bursts;
+    static std::vector<Landing> hits;
+    static std::vector<std::pair<entt::entity, bool>> victims;
+    static std::vector<entt::entity> felled;
+    static SpatialCache spatial;
+    landed.clear();
+    bursts.clear();
+    hits.clear();
+    felled.clear();
+    spatial.living_ready = false;
+    spatial.wood_ready = false;
 
     auto flying = registry.view<Components::Projectile, Components::Transform,
                                 Components::Sprite>();
@@ -264,7 +297,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
         if (flight.travelled >= flight.length || flight.length.value == 0) {
             transform.position = flight.to;
             victims.clear();
-            Victims(registry, flight, arrow, victims, felled);
+            Victims(registry, grid, flight, arrow, spatial, victims, felled);
             // Damage is worked out as it lands: from the shooter's rules now
             // -- a technology finished while it flew counts -- and from the
             // hill the shooter stands on, if it is still alive to stand on

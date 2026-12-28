@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 
 #include "core/Rules.h"
 #include "ecs/Diplomacy.h"
@@ -129,7 +130,12 @@ void CountExplored(entt::registry& registry) {
     int explored[Core::kMaxPlayers] = {};
     if (map->reveal == Core::Reveal::Normal) {
         for (uint16_t bits : map->explored) {
-            for (int p = 1; p < Core::kMaxPlayers; ++p) explored[p] += (bits >> p) & 1;
+            unsigned mask = static_cast<unsigned>(bits) & ~1u;
+            while (mask != 0) {
+                const int p = std::countr_zero(mask);
+                if (p < Core::kMaxPlayers) ++explored[p];
+                mask &= mask - 1;
+            }
         }
     }
     for (int p = 1; p < Core::kMaxPlayers; ++p) {

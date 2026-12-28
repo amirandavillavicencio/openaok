@@ -161,6 +161,13 @@ std::vector<uint16_t>& Counts(Map& map, int player) {
     return counts;
 }
 
+void MarkDirty(Map& map, size_t i) {
+    if (i >= map.dirty_stamp.size()) return;
+    if (map.dirty_stamp[i] == map.dirty_gen) return;
+    map.dirty_stamp[i] = map.dirty_gen;
+    map.dirty_tiles.push_back(static_cast<uint32_t>(i));
+}
+
 // A seer's tiles counted in, or out, for each player it lets see; a tile
 // one comes to see is explored, and one nobody of a player's sees any more
 // is out of its sight.
@@ -174,6 +181,7 @@ void Add(Map& map, const Map::Seer& seer) {
             map.own[i] = static_cast<uint16_t>(map.own[i] | bit);
             map.visible[i] = static_cast<uint16_t>(map.visible[i] | bit);
             map.explored[i] = static_cast<uint16_t>(map.explored[i] | bit);
+            MarkDirty(map, i);
         });
     }
 }
@@ -187,6 +195,7 @@ void Remove(Map& map, const Map::Seer& seer) {
             if (--counts[i] != 0) return;
             map.own[i] = static_cast<uint16_t>(map.own[i] & keep);
             map.visible[i] = static_cast<uint16_t>(map.visible[i] & keep);
+            MarkDirty(map, i);
         });
     }
 }
@@ -205,7 +214,21 @@ void Update(entt::registry& registry) {
         map->stamped.clear();
         map->flares.clear();
         map->shared = false;
+        map->dirty_stamp.assign(tiles, 0);
+        map->dirty_tiles.clear();
+        map->dirty_gen = 0;
+        map->last_sees.clear();
+        map->last_knows.clear();
     }
+    if (map->dirty_stamp.size() != tiles) {
+        map->dirty_stamp.assign(tiles, 0);
+        map->dirty_gen = 0;
+    }
+    if (++map->dirty_gen == 0) {
+        std::fill(map->dirty_stamp.begin(), map->dirty_stamp.end(), 0);
+        map->dirty_gen = 1;
+    }
+    map->dirty_tiles.clear();
     if (++map->pass == 0) map->pass = 1;
     const uint32_t pass = map->pass;
 
@@ -277,14 +300,31 @@ void Update(entt::registry& registry) {
         Gains known;
         seen.From(sees);
         known.From(knows);
-        for (size_t i = 0; i < tiles; ++i) {
-            map->visible[i] = seen.Of(map->own[i]);
-            map->explored[i] = static_cast<uint16_t>(known.Of(map->explored[i]) | map->visible[i]);
+        const bool same_rules =
+            map->shared &&
+            map->last_sees.size() == Core::kMaxPlayers &&
+            map->last_knows.size() == Core::kMaxPlayers &&
+            std::equal(sees, sees + Core::kMaxPlayers, map->last_sees.begin()) &&
+            std::equal(knows, knows + Core::kMaxPlayers, map->last_knows.begin());
+        if (same_rules) {
+            for (uint32_t idx : map->dirty_tiles) {
+                map->visible[idx] = seen.Of(map->own[idx]);
+                map->explored[idx] = static_cast<uint16_t>(known.Of(map->explored[idx]) | map->visible[idx]);
+            }
+        } else {
+            for (size_t i = 0; i < tiles; ++i) {
+                map->visible[i] = seen.Of(map->own[i]);
+                map->explored[i] = static_cast<uint16_t>(known.Of(map->explored[i]) | map->visible[i]);
+            }
+            map->last_sees.assign(sees, sees + Core::kMaxPlayers);
+            map->last_knows.assign(knows, knows + Core::kMaxPlayers);
         }
         map->shared = true;
     } else if (map->shared) {
         std::copy(map->own.begin(), map->own.end(), map->visible.begin());
         map->shared = false;
+        map->last_sees.clear();
+        map->last_knows.clear();
     }
 }
 
@@ -294,8 +334,13 @@ void Explore(entt::registry& registry, Core::PlayerId player, int x, int y, int 
     for (int dy = -radius; dy <= radius; ++dy) {
         for (int dx = -radius; dx <= radius; ++dx) {
             if (dx * dx + dy * dy > radius * radius || !InBounds(*map, x + dx, y + dy)) continue;
-            uint16_t& tile = map->explored[static_cast<size_t>(Index(*map, x + dx, y + dy))];
-            tile = static_cast<uint16_t>(tile | Bit(player));
+            const size_t idx = static_cast<size_t>(Index(*map, x + dx, y + dy));
+            const uint16_t prev = map->explored[idx];
+            const uint16_t next = static_cast<uint16_t>(prev | Bit(player));
+            if (next != prev) {
+                map->explored[idx] = next;
+                MarkDirty(*map, idx);
+            }
         }
     }
 }

@@ -14,6 +14,7 @@
 #include "ecs/Combat.h"
 #include "ecs/Diplomacy.h"
 #include "ecs/Events.h"
+#include "ecs/Nearby.h"
 #include "ecs/Players.h"
 #include "ecs/Score.h"
 #include "ecs/components/Building.h"
@@ -207,8 +208,12 @@ bool Heal(entt::registry& registry, entt::entity monk, entt::entity target) {
 
 void Update(entt::registry& registry, const Physics::Grid& grid, int32_t dt_ms) {
     auto& rng = registry.ctx().get<Core::Random>();
-    std::vector<std::pair<entt::entity, Core::PlayerId>> converted;
-    std::vector<entt::entity> began;
+    static std::vector<std::pair<entt::entity, Core::PlayerId>> converted;
+    static std::vector<entt::entity> began;
+    static Nearby::Buckets wounded;
+    converted.clear();
+    began.clear();
+    bool wounded_ready = false;
 
     auto monks = registry.view<Components::Monk, Components::Transform>();
     for (auto monk : monks) {
@@ -238,19 +243,27 @@ void Update(entt::registry& registry, const Physics::Grid& grid, int32_t dt_ms) 
             state.scan_ms -= dt_ms;
             if (state.scan_ms > 0) continue;
             state.scan_ms = kHealScanMs;
+            if (!wounded_ready) {
+                auto bodies = registry.view<const Components::Health, const Components::Transform,
+                                            const Components::Owner>();
+                Nearby::Build(wounded, bodies, grid.GetWidth(), grid.GetHeight(), [&](entt::entity e) {
+                    const auto& hp = bodies.get<const Components::Health>(e);
+                    return hp.current_hp > 0 && hp.current_hp < hp.max_hp;
+                });
+                wounded_ready = true;
+            }
+            const auto& monk_pos = monks.get<Components::Transform>(monk).position;
             entt::entity best = entt::null;
             Core::Fixed32 best_gap{};
-            auto bodies = registry.view<Components::Health, Components::Transform,
-                                        Components::Owner>();
-            for (auto other : bodies) {
-                if (!CanHeal(registry, monk, other)) continue;
+            Nearby::ForEachNear(wounded, monk_pos, rules->search_radius + Core::Fixed32(2), [&](entt::entity other) {
+                if (!CanHeal(registry, monk, other)) return;
                 const Core::Fixed32 gap = Gap(registry, monk, other);
-                if (gap > rules->search_radius) continue;
+                if (gap > rules->search_radius) return;
                 if (best == entt::null || gap < best_gap || (gap == best_gap && other < best)) {
                     best = other;
                     best_gap = gap;
                 }
-            }
+            });
             if (best != entt::null) {
                 state.target = best;
                 state.converting = false;

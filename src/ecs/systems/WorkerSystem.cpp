@@ -16,6 +16,7 @@
 #include "ecs/Events.h"
 #include "ecs/Felling.h"
 #include "ecs/Navigation.h"
+#include "ecs/Nearby.h"
 #include "ecs/VillagerJobs.h"
 #include "ecs/components/Animation.h"
 #include "ecs/components/Owner.h"
@@ -486,6 +487,33 @@ bool OpenBeside(const entt::registry& registry, const Physics::Grid& grid, Physi
     return false;
 }
 
+// Per-tick spatial index of active map resources and active farm assignments
+// so NextResource, WorkAt and FarmTaken stay O(local) on 1024x1024 maps with
+// 200k+ trees and thousands of villagers.
+struct WorkerTickCache {
+    bool active = false;
+    int width = 0;
+    int height = 0;
+    bool resources_ready = false;
+    Nearby::Buckets resources;
+    // Sorted by (farm, worker); checked against live Worker state.
+    std::vector<std::pair<entt::entity, entt::entity>> farm_workers;
+    std::vector<std::pair<entt::entity, entt::entity>> farm_added;
+};
+WorkerTickCache g_worker_cache;
+
+const Nearby::Buckets& ResourceBuckets(const entt::registry& registry, int w, int h) {
+    if (!g_worker_cache.resources_ready) {
+        auto stock = registry.view<const Components::Resource, const Components::Identity,
+                                   const Components::Transform>();
+        Nearby::Build(g_worker_cache.resources, stock, w, h, [&](entt::entity e) {
+            return stock.get<const Components::Resource>(e).current_amount > 0;
+        });
+        g_worker_cache.resources_ready = true;
+    }
+    return g_worker_cache.resources;
+}
+
 // A gatherer whose target is gone -- run dry, or finished by someone else --
 // does not stand idle: every gather task of the villager jobs and of the
 // fishing ship has AutoSearchTargets set, and finds another target of that
@@ -508,14 +536,13 @@ entt::entity NextResource(const entt::registry& registry, const Physics::Grid& g
     bool worked_known = false;
     entt::entity best = entt::null;
     Core::Fixed32 nearest{};
-    auto stock = registry.view<const Components::Resource, const Components::Identity,
-                               const Components::Transform>();
-    for (auto e : stock) {
-        if (e == gone || stock.get<const Components::Resource>(e).current_amount <= 0) continue;
-        const auto& at = stock.get<const Components::Transform>(e).position;
+    auto consider = [&](entt::entity e) {
+        if (e == gone || registry.get<const Components::Resource>(e).current_amount <= 0) return;
+        const auto& at = registry.get<const Components::Transform>(e).position;
+        if (Core::FixedMath::Abs(at.x - near.x) > reach || Core::FixedMath::Abs(at.y - near.y) > reach) return;
         const Core::Fixed32 gap = Core::FixedMath::Distance(at.x - near.x, at.y - near.y);
-        if (gap > reach || (best != entt::null && (gap > nearest || (gap == nearest && e > best)))) continue;
-        const int unit_id = stock.get<const Components::Identity>(e).unit_id;
+        if (gap > reach || (best != entt::null && (gap > nearest || (gap == nearest && e > best)))) return;
+        const int unit_id = registry.get<const Components::Identity>(e).unit_id;
         const Core::Rules::UnitRules* what = Core::Rules::Unit(unit_id);
         const int cls = what != nullptr ? what->cls : -1;
         bool named = false;
@@ -525,12 +552,12 @@ entt::entity NextResource(const entt::registry& registry, const Physics::Grid& g
                     (task.action == Core::Rules::TaskAction::Gather ||
                      task.action == Core::Rules::TaskAction::Hunt);
         }
-        if (!named || registry.all_of<Components::Dying>(e)) continue;
+        if (!named || registry.all_of<Components::Dying>(e)) return;
         if (const auto* theirs = registry.try_get<Components::Owner>(e)) {
-            if (theirs->player_id != Core::PLAYER_GAIA && theirs->player_id != owner) continue;
+            if (theirs->player_id != Core::PLAYER_GAIA && theirs->player_id != owner) return;
         }
         if (const auto* farm = registry.try_get<Components::Building>(e)) {
-            if (farm->state != Components::BuildingState::Complete) continue;
+            if (farm->state != Components::BuildingState::Complete) return;
             if (!worked_known) {
                 auto others = registry.view<const Components::Worker>();
                 for (auto other : others) {
@@ -539,13 +566,15 @@ entt::entity NextResource(const entt::registry& registry, const Physics::Grid& g
                 std::sort(worked.begin(), worked.end());
                 worked_known = true;
             }
-            if (std::binary_search(worked.begin(), worked.end(), e)) continue;
+            if (std::binary_search(worked.begin(), worked.end(), e)) return;
         }
-        if (!Vision::Explored(registry, owner, Physics::TileOf(at.x), Physics::TileOf(at.y))) continue;
-        if (region >= 0 && !OpenBeside(registry, grid, layer, region, e)) continue;
+        if (!Vision::Explored(registry, owner, Physics::TileOf(at.x), Physics::TileOf(at.y))) return;
+        if (region >= 0 && !OpenBeside(registry, grid, layer, region, e)) return;
         best = e;
         nearest = gap;
-    }
+    };
+    const Nearby::Buckets& buckets = ResourceBuckets(registry, grid.GetWidth(), grid.GetHeight());
+    Nearby::ForEachNear(buckets, near, reach, consider);
     return best;
 }
 
@@ -562,14 +591,28 @@ bool FarmTaken(const entt::registry& registry, entt::entity self, entt::entity f
     if (!registry.valid(farm) || !registry.all_of<Components::Building, Components::Resource>(farm)) {
         return false;
     }
+    auto occupies = [&](entt::entity other) {
+        if (other == self || (first_only && other > self)) return false;
+        const auto* w = registry.try_get<const Components::Worker>(other);
+        if (w == nullptr || w->target_resource != farm) return false;
+        if (w->state == Core::UnitState::Gathering || w->state == Core::UnitState::Returning) return true;
+        return w->state == Core::UnitState::Moving && w->on_field && w->field_of == farm;
+    };
+    if (g_worker_cache.active) {
+        auto it = std::lower_bound(g_worker_cache.farm_workers.begin(), g_worker_cache.farm_workers.end(),
+                                   std::make_pair(farm, entt::entity{}),
+                                   [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (; it != g_worker_cache.farm_workers.end() && it->first == farm; ++it) {
+            if (occupies(it->second)) return true;
+        }
+        for (const auto& [f, other] : g_worker_cache.farm_added) {
+            if (f == farm && occupies(other)) return true;
+        }
+        return false;
+    }
     auto workers = registry.view<const Components::Worker>();
     for (auto other : workers) {
-        if (other == self || (first_only && other > self)) continue;
-        const auto& w = workers.get<const Components::Worker>(other);
-        if (w.target_resource != farm) continue;
-        if (w.state == Core::UnitState::Gathering || w.state == Core::UnitState::Returning) return true;
-        // Stepping from one spot of the field to the next.
-        if (w.state == Core::UnitState::Moving && w.on_field && w.field_of == farm) return true;
+        if (occupies(other)) return true;
     }
     return false;
 }
@@ -604,39 +647,47 @@ entt::entity WorkAt(const entt::registry& registry, entt::entity self, Core::Pla
                               ? villager->search_radius : Core::Fixed32(4);
     entt::entity best = entt::null;
     Core::Fixed32 nearest{};
-    auto stock = registry.view<const Components::Resource, const Components::Identity,
-                               const Components::Transform>();
-    for (auto e : stock) {
-        const auto& res = stock.get<const Components::Resource>(e);
-        if (res.current_amount <= 0 || !takes[static_cast<int>(res.type)]) continue;
-        if (registry.any_of<Components::Building, Components::Combat, Components::Dying>(e)) continue;
-        const auto& at = stock.get<const Components::Transform>(e).position;
+    const auto& site_pos = registry.get<Components::Transform>(site).position;
+    auto consider = [&](entt::entity e) {
+        const auto& res = registry.get<const Components::Resource>(e);
+        if (res.current_amount <= 0 || !takes[static_cast<int>(res.type)]) return;
+        if (registry.any_of<Components::Building, Components::Combat, Components::Dying>(e)) return;
+        const auto& at = registry.get<const Components::Transform>(e).position;
         const Core::Fixed32 gap = ground.DistanceFrom(at);
-        if (gap > reach || (best != entt::null && (gap > nearest || (gap == nearest && e > best)))) continue;
-        // What stands still to be gathered -- a tree is "hunted" in the dat
-        // too, felled before it is cut -- never game or a herd.
+        if (gap > reach || (best != entt::null && (gap > nearest || (gap == nearest && e > best)))) return;
         bool hunt = false;
         const auto job = Villagers::JobForTarget(registry, e, hunt);
         if (job != Components::VillagerJob::Forage && job != Components::VillagerJob::Lumber &&
             job != Components::VillagerJob::Gold && job != Components::VillagerJob::Mine) {
-            continue;
+            return;
         }
         if (const auto* theirs = registry.try_get<Components::Owner>(e)) {
-            if (theirs->player_id != Core::PLAYER_GAIA && theirs->player_id != owner) continue;
+            if (theirs->player_id != Core::PLAYER_GAIA && theirs->player_id != owner) return;
         }
-        if (!Vision::Explored(registry, owner, Physics::TileOf(at.x), Physics::TileOf(at.y))) continue;
+        if (!Vision::Explored(registry, owner, Physics::TileOf(at.x), Physics::TileOf(at.y))) return;
         best = e;
         nearest = gap;
+    };
+    if (g_worker_cache.active) {
+        const Nearby::Buckets& buckets = ResourceBuckets(registry, g_worker_cache.width, g_worker_cache.height);
+        Nearby::ForEachNear(buckets, site_pos, reach + Core::Fixed32(4), consider);
+    } else {
+        auto stock = registry.view<const Components::Resource, const Components::Identity,
+                                   const Components::Transform>();
+        for (auto e : stock) consider(e);
     }
     return best;
 }
 
 // Takes up `next` as the worker's target: the job it calls for, and where it
 // stands.
-void TakeUp(const entt::registry& registry, Components::Worker& worker, entt::entity next) {
+void TakeUp(const entt::registry& registry, entt::entity self, Components::Worker& worker, entt::entity next) {
     worker.target_resource = next;
     if (next == entt::null) return;
     worker.resource_at = registry.get<Components::Transform>(next).position;
+    if (g_worker_cache.active && registry.all_of<Components::Building, Components::Resource>(next)) {
+        g_worker_cache.farm_added.emplace_back(next, self);
+    }
     if (worker.gatherer < 0) {
         bool hunt = false;
         worker.job = Villagers::JobForTarget(registry, next, hunt);
@@ -648,14 +699,32 @@ void TakeUp(const entt::registry& registry, Components::Worker& worker, entt::en
 void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t fixed_dt_ms) {
     auto view = registry.view<Components::Worker, Components::Transform>();
     BeginCrews(registry);
+    g_worker_cache.active = true;
+    g_worker_cache.width = grid.GetWidth();
+    g_worker_cache.height = grid.GetHeight();
+    g_worker_cache.resources_ready = false;
+    g_worker_cache.farm_workers.clear();
+    g_worker_cache.farm_added.clear();
+    for (auto entity : view) {
+        const auto& w = view.get<Components::Worker>(entity);
+        if (w.target_resource != entt::null && registry.valid(w.target_resource) &&
+            registry.all_of<Components::Building, Components::Resource>(w.target_resource)) {
+            g_worker_cache.farm_workers.emplace_back(w.target_resource, entity);
+        }
+    }
+    std::sort(g_worker_cache.farm_workers.begin(), g_worker_cache.farm_workers.end());
     struct EndCrews {
-        ~EndCrews() { crews_now.ready = false; }
+        ~EndCrews() {
+            crews_now.ready = false;
+            g_worker_cache.active = false;
+        }
     } end_crews;
 
     // How many builders are swinging at each site, from where they stood at the
     // end of the last tick. A crew shares one building's progress, so each
     // builder needs to know how many others are on it.
-    std::vector<std::pair<entt::entity, int>> crews;
+    static std::vector<std::pair<entt::entity, int>> crews;
+    crews.clear();
     for (auto entity : view) {
         const auto& worker = view.get<Components::Worker>(entity);
         if (worker.state != Core::UnitState::Building || !worker.working) continue;
@@ -665,12 +734,13 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
         if (found == crews.end()) crews.emplace_back(worker.target_building, 1);
         else ++found->second;
     }
-    auto crew_on = [&crews](entt::entity site) {
+    auto crew_on = [](entt::entity site) {
         for (const auto& c : crews) if (c.first == site) return std::max(1, c.second);
         return 1;
     };
     // The same for repairers: a crew shares the mending of one thing.
-    std::vector<std::pair<entt::entity, int>> menders;
+    static std::vector<std::pair<entt::entity, int>> menders;
+    menders.clear();
     for (auto entity : view) {
         const auto& worker = view.get<Components::Worker>(entity);
         if (worker.state != Core::UnitState::Repairing || !worker.working) continue;
@@ -680,7 +750,7 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
         if (found == menders.end()) menders.emplace_back(worker.target_building, 1);
         else ++found->second;
     }
-    auto menders_on = [&menders](entt::entity target) {
+    auto menders_on = [](entt::entity target) {
         for (const auto& c : menders) if (c.first == target) return std::max(1, c.second);
         return 1;
     };
@@ -721,7 +791,7 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                 if (!registry.valid(worker.target_resource)) {
                     // Finished by someone else on the way: the next of the
                     // same near where it stood, or stand.
-                    TakeUp(registry, worker,
+                    TakeUp(registry, entity, worker,
                            NextResource(registry, grid, entity, worker, OwnerOf(registry, entity),
                                         worker.resource_at, entt::null));
                     if (!registry.valid(worker.target_resource)) {
@@ -737,7 +807,7 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                 // or stand.
                 if (FarmTaken(registry, entity, worker.target_resource, false)) {
                     const entt::entity taken = worker.target_resource;
-                    TakeUp(registry, worker,
+                    TakeUp(registry, entity, worker,
                            NextResource(registry, grid, entity, worker, OwnerOf(registry, entity),
                                         worker.resource_at, taken));
                     registry.remove<Components::Path>(entity);
@@ -839,7 +909,7 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                 if (!registry.valid(worker.target_resource)) {
                     // Gone from under it: the next of the same, or home.
                     worker.working = false;
-                    TakeUp(registry, worker,
+                    TakeUp(registry, entity, worker,
                            NextResource(registry, grid, entity, worker, OwnerOf(registry, entity),
                                         worker.resource_at, entt::null));
                     worker.state = registry.valid(worker.target_resource)
@@ -912,7 +982,7 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                     worker.working = false;
                     worker.gather_progress = Core::Fixed32(0);
                     const entt::entity taken = worker.target_resource;
-                    TakeUp(registry, worker,
+                    TakeUp(registry, entity, worker,
                            NextResource(registry, grid, entity, worker, owner, worker.resource_at, taken));
                     worker.state = registry.valid(worker.target_resource) ? Core::UnitState::Moving
                                                                           : Core::UnitState::Idle;
@@ -945,7 +1015,7 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                         const entt::entity gone = worker.target_resource;
                         worker.resource_at = registry.get<Components::Transform>(gone).position;
                         ECS::Resources::Exhaust(registry, grid, gone);
-                        TakeUp(registry, worker,
+                        TakeUp(registry, entity, worker,
                                NextResource(registry, grid, entity, worker, owner, worker.resource_at, gone));
                         const bool room = worker.carried[slot] < capacity;
                         worker.state = registry.valid(worker.target_resource) && room
@@ -1074,7 +1144,7 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                                            (worker.job != Components::VillagerJob::None &&
                                             worker.job != Components::VillagerJob::Base);
                     if (!registry.valid(worker.target_resource) && gathering) {
-                        TakeUp(registry, worker,
+                        TakeUp(registry, entity, worker,
                                NextResource(registry, grid, entity, worker, OwnerOf(registry, entity),
                                             worker.resource_at, entt::null));
                     }
@@ -1103,7 +1173,7 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                         job != entt::null) {
                         stop_building();
                         worker.carry_type = registry.get<Components::Resource>(job).type;
-                        TakeUp(registry, worker, job);
+                        TakeUp(registry, entity, worker, job);
                         worker.state = Core::UnitState::Moving;
                         registry.remove<Components::Path>(entity);
                         return;

@@ -1,6 +1,7 @@
 #include "ecs/Formations.h"
 
 #include <algorithm>
+#include <unordered_map>
 
 #include "core/FixedMath.h"
 #include "ecs/Combat.h"
@@ -189,13 +190,52 @@ std::vector<std::pair<entt::entity, Components::Vector2D>> Layout(
     return out;
 }
 
+// Runtime membership index per formation group so Lock, Leave, Disband and
+// Members stay O(group_size) instead of scanning every unit in formation.
+// Looked up only by group ID (never iterated), so determinism is preserved.
+struct GroupIndex {
+    std::unordered_map<uint32_t, std::vector<entt::entity>> by_group;
+    bool hydrated = false;
+};
+
+GroupIndex& EnsureIndex(entt::registry& registry) {
+    auto* idx = registry.ctx().find<GroupIndex>();
+    if (idx == nullptr) idx = &registry.ctx().emplace<GroupIndex>();
+    if (!idx->hydrated) {
+        idx->by_group.clear();
+        auto members = registry.view<const Components::InFormation>();
+        for (auto e : members) {
+            idx->by_group[members.get<const Components::InFormation>(e).group].push_back(e);
+        }
+        for (auto& [g, list] : idx->by_group) {
+            (void)g;
+            std::sort(list.begin(), list.end());
+        }
+        idx->hydrated = true;
+    }
+    return *idx;
+}
+
 void Lock(entt::registry& registry, const std::vector<entt::entity>& units, Core::Formation formation) {
     for (entt::entity unit : units) Leave(registry, unit);
     auto* groups = registry.ctx().find<Groups>();
     if (groups == nullptr) groups = &registry.ctx().emplace<Groups>();
     const uint32_t group = groups->next++;
+    GroupIndex& idx = EnsureIndex(registry);
+    auto& list = idx.by_group[group];
+    list.clear();
+    list.reserve(units.size());
     for (entt::entity unit : units) {
-        if (registry.valid(unit)) registry.emplace_or_replace<Components::InFormation>(unit, group, formation);
+        if (registry.valid(unit)) {
+            registry.emplace_or_replace<Components::InFormation>(unit, group, formation);
+            list.push_back(unit);
+        }
+    }
+    std::sort(list.begin(), list.end());
+    list.erase(std::unique(list.begin(), list.end()), list.end());
+    if (list.size() <= 1) {
+        for (entt::entity e : list) registry.remove<Components::InFormation>(e);
+        idx.by_group.erase(group);
     }
 }
 
@@ -204,14 +244,18 @@ void Disband(entt::registry& registry, const std::vector<entt::entity>& units) {
     for (entt::entity unit : units) {
         if (const auto* in = registry.try_get<Components::InFormation>(unit)) groups.push_back(in->group);
     }
-    std::vector<entt::entity> out;
-    auto members = registry.view<const Components::InFormation>();
-    for (auto e : members) {
-        if (std::find(groups.begin(), groups.end(), members.get<const Components::InFormation>(e).group) != groups.end()) {
-            out.push_back(e);
+    if (groups.empty()) return;
+    std::sort(groups.begin(), groups.end());
+    groups.erase(std::unique(groups.begin(), groups.end()), groups.end());
+    GroupIndex& idx = EnsureIndex(registry);
+    for (uint32_t g : groups) {
+        auto it = idx.by_group.find(g);
+        if (it == idx.by_group.end()) continue;
+        for (entt::entity e : it->second) {
+            if (registry.valid(e)) registry.remove<Components::InFormation>(e);
         }
+        idx.by_group.erase(it);
     }
-    for (entt::entity e : out) registry.remove<Components::InFormation>(e);
 }
 
 void Leave(entt::registry& registry, entt::entity unit) {
@@ -219,18 +263,42 @@ void Leave(entt::registry& registry, entt::entity unit) {
     if (in == nullptr) return;
     const uint32_t group = in->group;
     registry.remove<Components::InFormation>(unit);
-    std::vector<entt::entity> left;
-    auto members = registry.view<const Components::InFormation>();
-    for (auto e : members) {
-        if (members.get<const Components::InFormation>(e).group == group) left.push_back(e);
+    GroupIndex& idx = EnsureIndex(registry);
+    auto it = idx.by_group.find(group);
+    if (it == idx.by_group.end()) return;
+    auto& list = it->second;
+    auto pos = std::lower_bound(list.begin(), list.end(), unit);
+    if (pos != list.end() && *pos == unit) list.erase(pos);
+    // Drop any dead/stale entries while checking if only one survivor remains.
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](entt::entity e) {
+                                  if (!registry.valid(e)) return true;
+                                  const auto* f = registry.try_get<Components::InFormation>(e);
+                                  return f == nullptr || f->group != group;
+                              }),
+               list.end());
+    if (list.size() <= 1) {
+        if (list.size() == 1) registry.remove<Components::InFormation>(list.front());
+        idx.by_group.erase(it);
     }
-    if (left.size() == 1) registry.remove<Components::InFormation>(left.front());
 }
 
 std::vector<entt::entity> Members(const entt::registry& registry, entt::entity unit) {
     const auto* in = registry.try_get<Components::InFormation>(unit);
     if (in == nullptr) return {unit};
     std::vector<entt::entity> out;
+    if (const auto* idx = registry.ctx().find<GroupIndex>(); idx != nullptr && idx->hydrated) {
+        auto it = idx->by_group.find(in->group);
+        if (it != idx->by_group.end()) {
+            out.reserve(it->second.size());
+            for (entt::entity e : it->second) {
+                if (!registry.valid(e) || !registry.all_of<Components::Transform>(e)) continue;
+                const auto* f = registry.try_get<Components::InFormation>(e);
+                if (f != nullptr && f->group == in->group) out.push_back(e);
+            }
+            return out;
+        }
+    }
     auto members = registry.view<const Components::InFormation, const Components::Transform>();
     for (auto e : members) {
         if (members.get<const Components::InFormation>(e).group == in->group) out.push_back(e);

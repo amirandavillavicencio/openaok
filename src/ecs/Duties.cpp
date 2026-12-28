@@ -5,6 +5,7 @@
 
 #include "core/FixedMath.h"
 #include "ecs/Combat.h"
+#include "ecs/Nearby.h"
 #include "ecs/components/Combat.h"
 #include "ecs/components/Duty.h"
 #include "ecs/components/Owner.h"
@@ -50,22 +51,22 @@ void Begin(entt::registry& registry, entt::entity unit, Components::Duty duty) {
 }
 
 // Whoever is attacking `charge`, nearest to the guard first.
-entt::entity Assailant(const entt::registry& registry, entt::entity guard, entt::entity charge) {
+entt::entity Assailant(const entt::registry& registry, const Nearby::Buckets& attackers,
+                       entt::entity guard, entt::entity charge) {
     const auto& at = registry.get<Components::Transform>(guard).position;
     entt::entity best = entt::null;
     Core::Fixed32 best_d{};
-    auto fighters = registry.view<const Components::Combat, const Components::Transform>();
-    for (auto e : fighters) {
-        if (fighters.get<const Components::Combat>(e).target != charge) continue;
-        if (!Combat::Alive(registry, e) || !Combat::Hostile(registry, guard, e)) continue;
-        const auto& p = fighters.get<const Components::Transform>(e).position;
+    Nearby::ForEachNear(attackers, at, kGuardWatch, [&](entt::entity e) {
+        if (registry.get<const Components::Combat>(e).target != charge) return;
+        if (!Combat::Alive(registry, e) || !Combat::Hostile(registry, guard, e)) return;
+        const auto& p = registry.get<const Components::Transform>(e).position;
         const Core::Fixed32 d = Core::FixedMath::Distance(p.x - at.x, p.y - at.y);
-        if (d > kGuardWatch) continue;
+        if (d > kGuardWatch) return;
         if (best == entt::null || d < best_d || (d == best_d && e < best)) {
             best = e;
             best_d = d;
         }
-    }
+    });
     return best;
 }
 
@@ -97,9 +98,14 @@ void Follow(entt::registry& registry, entt::entity unit, entt::entity charge) {
 }
 
 void Update(entt::registry& registry, const Physics::Grid& grid, int32_t dt_ms) {
-    std::vector<entt::entity> ended;
-    std::vector<std::pair<entt::entity, Components::Vector2D>> walks;
-    std::vector<std::pair<entt::entity, entt::entity>> fights;
+    static std::vector<entt::entity> ended;
+    static std::vector<std::pair<entt::entity, Components::Vector2D>> walks;
+    static std::vector<std::pair<entt::entity, entt::entity>> fights;
+    static Nearby::Buckets attackers;
+    ended.clear();
+    walks.clear();
+    fights.clear();
+    bool attackers_ready = false;
 
     auto view = registry.view<Components::Duty, Components::Transform>();
     for (auto unit : view) {
@@ -131,7 +137,14 @@ void Update(entt::registry& registry, const Physics::Grid& grid, int32_t dt_ms) 
                 break;
             }
             if (duty.kind == Components::DutyKind::Guard) {
-                const entt::entity foe = Assailant(registry, unit, duty.charge);
+                if (!attackers_ready) {
+                    auto fighters = registry.view<const Components::Combat, const Components::Transform>();
+                    Nearby::Build(attackers, fighters, grid.GetWidth(), grid.GetHeight(), [&](entt::entity e) {
+                        return fighters.get<const Components::Combat>(e).target != entt::null;
+                    });
+                    attackers_ready = true;
+                }
+                const entt::entity foe = Assailant(registry, attackers, unit, duty.charge);
                 if (foe != entt::null && registry.all_of<Components::Combat>(unit)) {
                     fights.emplace_back(unit, foe);
                     break;
