@@ -2173,7 +2173,7 @@ int UIRenderer::BuildSelectionCards(ECS::Simulation& sim, int win_w, int win_h,
                                     SelectionCard* out, int max_out) {
     (void)win_h;
     auto& registry = sim.GetRegistry();
-    std::vector<entt::entity> selected;
+    static std::vector<entt::entity> selected;
     SelectedEntities(registry, selected);
     if (selected.size() < 2) return 0;
 
@@ -2188,6 +2188,49 @@ int UIRenderer::BuildSelectionCards(ECS::Simulation& sim, int win_w, int win_h,
     constexpr int kRows = 3;
     const SDL_Rect& area = layout.selection;
     const int per_row_open = std::max(1, (area.w - kCard) / kCard + 1);
+
+    // When a large army exceeds the individual card budget (>60 units), group
+    // cards by display unit kind with unit counts and average health bars.
+    if (static_cast<int>(selected.size()) > kMaxSelectionCards) {
+        struct Group {
+            int kind = -1;
+            entt::entity first = entt::null;
+            int count = 0;
+            int hp_sum = 0;
+            int hp_max_sum = 0;
+        };
+        static std::vector<Group> groups;
+        groups.clear();
+        for (entt::entity e : selected) {
+            const int kind = ECS::Villagers::DisplayUnit(registry, e);
+            auto it = std::find_if(groups.begin(), groups.end(),
+                                   [kind](const Group& g) { return g.kind == kind; });
+            if (it == groups.end()) {
+                groups.push_back({kind, e, 0, 0, 0});
+                it = groups.end() - 1;
+            }
+            ++it->count;
+            if (const auto* hp = registry.try_get<ECS::Components::Health>(e)) {
+                it->hp_sum += hp->current_hp;
+                it->hp_max_sum += hp->max_hp;
+            }
+        }
+        const int n = std::min(static_cast<int>(groups.size()), max_out);
+        int per_row = per_row_open;
+        if (n > per_row_open * kRows) per_row = (n + kRows - 1) / kRows;
+        const int step = per_row <= per_row_open ? kCard
+                       : std::max(1, (area.w - kCard) / std::max(1, per_row - 1));
+        for (int i = 0; i < n; ++i) {
+            const int col = i % per_row;
+            const int row = i / per_row;
+            const Group& g = groups[static_cast<size_t>(i)];
+            out[i] = SelectionCard{g.first, SDL_Rect{area.x + col * step,
+                                                     area.y + row * kRowPitch, kCard, kCard},
+                                   g.count, g.hp_sum, g.hp_max_sum};
+        }
+        return n;
+    }
+
     const int n = std::min(static_cast<int>(selected.size()), max_out);
     int per_row = per_row_open;
     if (n > per_row_open * kRows) per_row = (n + kRows - 1) / kRows;
@@ -2589,11 +2632,17 @@ void DrawSelectionCards(SDL_Renderer* sdl_r, ECS::Simulation& sim, int win_w, in
             DrawIcon(sdl_r, IconSheetFor(unit_id), ui->icon,
                      SDL_Rect{r.x + 2, r.y + 2, r.w - 4, r.h - 4}, owner, 255);
         }
-        if (const auto* health = registry.try_get<ECS::Components::Health>(card.unit)) {
+        if (card.count > 1 && card.hp_max_sum > 0) {
+            HealthBar(sdl_r, r.x + 2, r.y + r.h - 4, r.w - 4, 2, card.hp_sum, card.hp_max_sum);
+        } else if (const auto* health = registry.try_get<ECS::Components::Health>(card.unit)) {
             HealthBar(sdl_r, r.x + 2, r.y + r.h - 4, r.w - 4, 2, health->current_hp,
                       health->max_hp);
         }
         Bevel(sdl_r, r.x, r.y, r.w, r.h, false);
+        if (card.count > 1) {
+            Text::DrawShadowed(sdl_r, Text::kArial8, r.x + 4, r.y + 3,
+                               std::to_string(card.count), kWhite, kBlack);
+        }
     }
 }
 
@@ -2818,8 +2867,17 @@ void UIRenderer::DrawInterface(ECS::Simulation& sim, Renderer& renderer, SDL_Ren
     DrawPart(sdl_r, panel, win_w, [&] {
         DrawArtPart(sdl_r, sim, panel.w, win_h, false);
         DrawCommandPanel(sdl_r, sim, panel.w, win_h);
-        SelectionCard probe[2];
-        if (BuildSelectionCards(sim, panel.w, win_h, probe, 2) >= 2) {
+        bool multi_selected = false;
+        {
+            int seen = 0;
+            auto sel_view = sim.GetRegistry().view<ECS::Components::Selectable, ECS::Components::Owner>();
+            for (auto e : sel_view) {
+                if (!sel_view.get<ECS::Components::Selectable>(e).is_selected) continue;
+                if (sel_view.get<ECS::Components::Owner>(e).player_id != LocalViewer()) continue;
+                if (++seen >= 2) { multi_selected = true; break; }
+            }
+        }
+        if (multi_selected) {
             DrawSelectionCards(sdl_r, sim, panel.w, win_h);
         } else {
             DrawUnitPanel(sdl_r, sim, panel.w, win_h);

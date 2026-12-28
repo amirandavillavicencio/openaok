@@ -29,6 +29,9 @@
 #include "ecs/components/Owner.h"
 #include "ecs/components/Path.h"
 #include "ecs/components/Duty.h"
+#include "ecs/components/Relic.h"
+#include "ecs/components/Trader.h"
+#include "ecs/VillagerJobs.h"
 #include "core/ConfigManager.h"
 #include "core/Hotkeys.h"
 #include "core/Strings.h"
@@ -679,18 +682,27 @@ namespace {
 bool DeadFarmAt(ECS::Simulation& sim, float x, float y, int& farm_unit, int& tile_x, int& tile_y) {
     auto& registry = sim.GetRegistry();
     const auto& rules = Core::Rules::Get();
+    static std::vector<std::pair<int, int>> dead_to_farm;
+    if (dead_to_farm.empty() && !rules.units.empty()) {
+        for (int u = 0; u < static_cast<int>(rules.units.size()); ++u) {
+            if (rules.units[u].valid && rules.units[u].dead_unit >= 0 && rules.units[u].cls == 49) {
+                dead_to_farm.emplace_back(rules.units[u].dead_unit, u);
+            }
+        }
+    }
+    if (dead_to_farm.empty()) return false;
     auto remains = registry.view<const ECS::Components::Identity, const ECS::Components::Owner,
                                  const ECS::Components::Transform>(entt::exclude<ECS::Components::Building>);
     for (auto e : remains) {
         if (remains.get<const ECS::Components::Owner>(e).player_id != Core::LocalPlayer()) continue;
+        const auto& at = remains.get<const ECS::Components::Transform>(e).position;
+        if (std::abs(at.x.ToFloat() - x) > 4.0f || std::abs(at.y.ToFloat() - y) > 4.0f) continue;
         const int dead = remains.get<const ECS::Components::Identity>(e).unit_id;
-        // The Farm whose remains these are.
         int farm = -1;
-        for (int u = 0; u < static_cast<int>(rules.units.size()) && farm < 0; ++u) {
-            if (rules.units[u].valid && rules.units[u].dead_unit == dead && rules.units[u].cls == 49) farm = u;
+        for (const auto& [d_id, f_id] : dead_to_farm) {
+            if (d_id == dead) { farm = f_id; break; }
         }
         if (farm < 0) continue;
-        const auto& at = remains.get<const ECS::Components::Transform>(e).position;
         const auto ground = ECS::Buildings::FootprintBounds(at, farm);
         if (x < ground.min_x.ToFloat() || x > ground.max_x.ToFloat() ||
             y < ground.min_y.ToFloat() || y > ground.max_y.ToFloat()) {
@@ -779,10 +791,13 @@ void InputManager::UpdateIntent(ECS::Simulation& sim, Rendering::Renderer& rende
     // now, a packed trebuchet that sets up to -- monks, and whether a monk
     // has the faith to convert.
     bool villagers = false, boats = false, fighters = false, monks = false, faithful = false;
+    static std::vector<entt::entity> selected_owned;
+    selected_owned.clear();
     auto picked = registry.view<ECS::Components::Selectable, ECS::Components::Owner>();
     for (auto e : picked) {
         if (!picked.get<ECS::Components::Selectable>(e).is_selected) continue;
         if (picked.get<ECS::Components::Owner>(e).player_id != Core::LocalPlayer()) continue;
+        selected_owned.push_back(e);
         if (registry.all_of<ECS::Components::Building>(e)) {
             if (Shoots(registry, e)) fighters = true;
             continue;
@@ -802,9 +817,7 @@ void InputManager::UpdateIntent(ECS::Simulation& sim, Rendering::Renderer& rende
     const bool anyone = workers || fighters || monks;
     // Whether any selected unit of the player's passes `test`.
     auto any = [&](auto test) {
-        for (auto e : picked) {
-            if (!picked.get<ECS::Components::Selectable>(e).is_selected) continue;
-            if (picked.get<ECS::Components::Owner>(e).player_id != Core::LocalPlayer()) continue;
+        for (entt::entity e : selected_owned) {
             if (test(e)) return true;
         }
         return false;
@@ -825,33 +838,36 @@ void InputManager::UpdateIntent(ECS::Simulation& sim, Rendering::Renderer& rende
         }
     }
 
-    // The thing nearest the cursor, as a right-click would find it.
-    constexpr float kReach = 0.75f;
-    entt::entity nearest = entt::null;
-    float best = kReach * kReach;
-    auto things = registry.view<ECS::Components::Transform, ECS::Components::Selectable>();
-    for (auto e : things) {
-        if (!ECS::Vision::Shows(registry, Core::LocalPlayer(), e)) continue;
-        if (Rendering::EntityRenderer::PickedByArt(registry, e)) continue;
-        const auto& p = things.get<ECS::Components::Transform>(e).position;
-        float reach = kReach;
-        if (registry.all_of<ECS::Components::Building>(e)) {
-            const auto* info = registry.all_of<ECS::Components::Identity>(e)
-                ? ConfigManager::Get().GetUnitInterface(
-                      registry.get<ECS::Components::Identity>(e).unit_id) : nullptr;
-            reach = info != nullptr && info->footprint > 0 ? info->footprint * 0.5f : kReach;
-        }
-        const float dx = p.x.ToFloat() - x;
-        const float dy = p.y.ToFloat() - y;
-        if (std::abs(dx) > reach || std::abs(dy) > reach) continue;
-        const float d = dx * dx + dy * dy;
-        if (nearest == entt::null || d < best) { best = d; nearest = e; }
-    }
     // What is under the pointer by its art, as a click finds it, before
     // anything near it on the ground. Units are found only by their art.
+    // Testing PickAt first avoids scanning 200k+ map entities on every frame.
+    constexpr float kReach = 0.75f;
+    entt::entity nearest = entt::null;
     {
         const entt::entity art = Rendering::EntityRenderer::PickAt(registry, mx / zoom, my / zoom);
         if (art != entt::null && ECS::Vision::Shows(registry, Core::LocalPlayer(), art)) nearest = art;
+    }
+    if (nearest == entt::null) {
+        float best = kReach * kReach;
+        auto things = registry.view<ECS::Components::Transform, ECS::Components::Selectable>();
+        for (auto e : things) {
+            const auto& p = things.get<ECS::Components::Transform>(e).position;
+            const float dx = p.x.ToFloat() - x;
+            const float dy = p.y.ToFloat() - y;
+            if (std::abs(dx) > 6.0f || std::abs(dy) > 6.0f) continue;
+            float reach = kReach;
+            if (registry.all_of<ECS::Components::Building>(e)) {
+                const auto* info = registry.all_of<ECS::Components::Identity>(e)
+                    ? ConfigManager::Get().GetUnitInterface(
+                          registry.get<ECS::Components::Identity>(e).unit_id) : nullptr;
+                reach = info != nullptr && info->footprint > 0 ? info->footprint * 0.5f : kReach;
+            }
+            if (std::abs(dx) > reach || std::abs(dy) > reach) continue;
+            if (!ECS::Vision::Shows(registry, Core::LocalPlayer(), e)) continue;
+            if (Rendering::EntityRenderer::PickedByArt(registry, e)) continue;
+            const float d = dx * dx + dy * dy;
+            if (nearest == entt::null || d < best) { best = d; nearest = e; }
+        }
     }
     // Nothing there: the arrow, whatever is selected.
     if (nearest == entt::null) return;
@@ -1474,12 +1490,21 @@ void InputManager::ProcessEvent(const SDL_Event& event, ECS::Simulation& sim, Re
                     if (px < r.x || px >= r.x + r.w || py < r.y || py >= r.y + r.h) continue;
                     const SDL_Keymod mods = SDL_GetModState();
                     const entt::entity picked = cards[i].unit;
+                    const bool grouped = cards[i].count > 1;
+                    const int picked_kind = grouped ? ECS::Villagers::DisplayUnit(registry, picked) : -1;
                     const auto* kind = registry.try_get<ECS::Components::Identity>(picked);
                     auto sel = registry.view<ECS::Components::Selectable>();
                     for (auto e : sel) {
                         auto& s = sel.get<ECS::Components::Selectable>(e);
                         if (!s.is_selected) continue;
-                        if (mods & KMOD_SHIFT) {
+                        if (grouped) {
+                            const bool same = ECS::Villagers::DisplayUnit(registry, e) == picked_kind;
+                            if (mods & KMOD_SHIFT) {
+                                if (same) s.is_selected = false;
+                            } else {
+                                s.is_selected = same;
+                            }
+                        } else if (mods & KMOD_SHIFT) {
                             if (e == picked) s.is_selected = false;
                         } else if (mods & KMOD_CTRL) {
                             const auto* id = registry.try_get<ECS::Components::Identity>(e);
@@ -1686,32 +1711,34 @@ void InputManager::ProcessEvent(const SDL_Event& event, ECS::Simulation& sim, Re
 
             // Nearest, not first found: two things overlapping under the
             // cursor should resolve to whichever the player is pointing at.
-            auto res_view = registry.view<ECS::Components::Transform, ECS::Components::Resource>();
             entt::entity target_res = entt::null;
-            float nearest_res = pick_reach;
-            for (auto r : res_view) {
-                if (!ECS::Vision::Shows(registry, Core::LocalPlayer(), r)) continue;
-                // Another player's Farm or fish trap is not the player's to
-                // work: the click strikes it, as the cursor shows.
-                if (registry.all_of<ECS::Components::Building>(r)) {
-                    const auto* owner = registry.try_get<ECS::Components::Owner>(r);
-                    if (owner == nullptr || owner->player_id != Core::LocalPlayer()) continue;
+            if (!on_minimap) {
+                auto res_view = registry.view<ECS::Components::Transform, ECS::Components::Resource>();
+                float nearest_res = pick_reach;
+                for (auto r : res_view) {
+                    auto& t = res_view.get<ECS::Components::Transform>(r);
+                    const float dx = click_x - t.position.x.ToFloat();
+                    const float dy = click_y - t.position.y.ToFloat();
+                    if (std::abs(dx) > 4.0f || std::abs(dy) > 4.0f) continue;
+                    if (!ECS::Vision::Shows(registry, Core::LocalPlayer(), r)) continue;
+                    // Another player's Farm or fish trap is not the player's to
+                    // work: the click strikes it, as the cursor shows.
+                    if (registry.all_of<ECS::Components::Building>(r)) {
+                        const auto* owner = registry.try_get<ECS::Components::Owner>(r);
+                        if (owner == nullptr || owner->player_id != Core::LocalPlayer()) continue;
+                    }
+                    float d2 = dx * dx + dy * dy;
+                    // A Farm is under the click anywhere on its field, as far as
+                    // anything right at the cursor goes.
+                    if (const auto* id = registry.try_get<ECS::Components::Identity>(r);
+                        id != nullptr && registry.all_of<ECS::Components::Building>(r) &&
+                        ECS::Buildings::FootprintBounds(t.position, id->unit_id)
+                                .DistanceFrom({Fixed32(click_x), Fixed32(click_y)})
+                                .value == 0) {
+                        d2 = std::min(d2, pick_reach);
+                    }
+                    if (d2 <= nearest_res) { nearest_res = d2; target_res = r; }
                 }
-                auto& t = res_view.get<ECS::Components::Transform>(r);
-                const float dx = click_x - t.position.x.ToFloat();
-                const float dy = click_y - t.position.y.ToFloat();
-                float d2 = dx * dx + dy * dy;
-                // A Farm is under the click anywhere on its field, as far as
-                // anything right at the cursor goes.
-                if (on_minimap) continue;
-                if (const auto* id = registry.try_get<ECS::Components::Identity>(r);
-                    id != nullptr && registry.all_of<ECS::Components::Building>(r) &&
-                    ECS::Buildings::FootprintBounds(t.position, id->unit_id)
-                            .DistanceFrom({Fixed32(click_x), Fixed32(click_y)})
-                            .value == 0) {
-                    d2 = std::min(d2, pick_reach);
-                }
-                if (d2 <= nearest_res) { nearest_res = d2; target_res = r; }
             }
 
             // A dead Farm or fish trap of the player's: the selected
@@ -1888,59 +1915,97 @@ void InputManager::ProcessEvent(const SDL_Event& event, ECS::Simulation& sim, Re
 
             // A relic errand: a monk sent at a relic fetches it; one carrying a
             // relic, sent at its monastery, puts it there.
-            {
-                entt::entity first = entt::null;
-                entt::entity errand_target = entt::null;
-                auto picked = registry.view<ECS::Components::Selectable>();
-                auto things = registry.view<ECS::Components::Transform, ECS::Components::Identity>();
-                for (auto e : picked) {
-                    if (!picked.get<ECS::Components::Selectable>(e).is_selected) continue;
-                    for (auto t : things) {
-                        const auto& at = things.get<ECS::Components::Transform>(t);
-                        const bool building = registry.all_of<ECS::Components::Building>(t);
-                        const auto* info = building ? ConfigManager::Get().GetUnitInterface(
-                            things.get<ECS::Components::Identity>(t).unit_id) : nullptr;
-                        const float reach = (info && info->footprint > 0)
-                            ? static_cast<float>(info->footprint) * 0.5f : kPickRadius;
-                        if (!near_click(at, reach)) continue;
-                        if (ECS::Relics::CanFetch(registry, e, t) ||
-                            ECS::Relics::CanDeposit(registry, e, t)) {
-                            CommandQueue::Get().PushCommand(RelicCommand{e, t, Core::LocalPlayer()});
-                            if (first == entt::null) { first = e; errand_target = t; }
+            if (!on_minimap) {
+                std::vector<entt::entity> sel_monks;
+                auto monks_view = registry.view<ECS::Components::Selectable, ECS::Components::Monk,
+                                                ECS::Components::Owner>();
+                for (auto e : monks_view) {
+                    if (!monks_view.get<ECS::Components::Selectable>(e).is_selected) continue;
+                    if (monks_view.get<ECS::Components::Owner>(e).player_id != Core::LocalPlayer()) continue;
+                    sel_monks.push_back(e);
+                }
+                if (!sel_monks.empty()) {
+                    entt::entity clicked_relic = entt::null;
+                    auto relics = registry.view<ECS::Components::Transform, ECS::Components::Relic>();
+                    for (auto t : relics) {
+                        if (near_click(relics.get<ECS::Components::Transform>(t), kPickRadius)) {
+                            clicked_relic = t;
                             break;
                         }
                     }
-                }
-                if (first != entt::null) {
-                    Answered(registry, first, Audio::Voices::Order::Move, errand_target);
-                    return;
+                    entt::entity clicked_shrine = entt::null;
+                    if (clicked_relic == entt::null) {
+                        auto shrines = registry.view<ECS::Components::Transform, ECS::Components::Building,
+                                                     ECS::Components::Identity>();
+                        for (auto t : shrines) {
+                            const auto& at = shrines.get<ECS::Components::Transform>(t);
+                            if (std::abs(click_x - at.position.x.ToFloat()) > 6.0f ||
+                                std::abs(click_y - at.position.y.ToFloat()) > 6.0f) {
+                                continue;
+                            }
+                            const auto* info = ConfigManager::Get().GetUnitInterface(
+                                shrines.get<ECS::Components::Identity>(t).unit_id);
+                            const float reach = (info && info->footprint > 0)
+                                ? static_cast<float>(info->footprint) * 0.5f : kPickRadius;
+                            if (near_click(at, reach)) { clicked_shrine = t; break; }
+                        }
+                    }
+                    const entt::entity candidate = clicked_relic != entt::null ? clicked_relic : clicked_shrine;
+                    if (candidate != entt::null) {
+                        entt::entity first = entt::null;
+                        for (entt::entity e : sel_monks) {
+                            if (ECS::Relics::CanFetch(registry, e, candidate) ||
+                                ECS::Relics::CanDeposit(registry, e, candidate)) {
+                                CommandQueue::Get().PushCommand(RelicCommand{e, candidate, Core::LocalPlayer()});
+                                if (first == entt::null) first = e;
+                            }
+                        }
+                        if (first != entt::null) {
+                            Answered(registry, first, Audio::Voices::Order::Move, candidate);
+                            return;
+                        }
+                    }
                 }
             }
 
             // A trade unit sent at a foreign Market or Dock trades with it.
-            {
-                entt::entity first = entt::null;
-                entt::entity partner = entt::null;
-                auto picked = registry.view<ECS::Components::Selectable>();
-                auto sites = registry.view<ECS::Components::Transform, ECS::Components::Building,
-                                           ECS::Components::Identity>();
-                for (auto e : picked) {
-                    if (!picked.get<ECS::Components::Selectable>(e).is_selected) continue;
+            if (!on_minimap) {
+                std::vector<entt::entity> sel_traders;
+                auto traders_view = registry.view<ECS::Components::Selectable, ECS::Components::Trader,
+                                                  ECS::Components::Owner>();
+                for (auto e : traders_view) {
+                    if (!traders_view.get<ECS::Components::Selectable>(e).is_selected) continue;
+                    if (traders_view.get<ECS::Components::Owner>(e).player_id != Core::LocalPlayer()) continue;
+                    sel_traders.push_back(e);
+                }
+                if (!sel_traders.empty()) {
+                    entt::entity partner = entt::null;
+                    auto sites = registry.view<ECS::Components::Transform, ECS::Components::Building,
+                                               ECS::Components::Identity>();
                     for (auto b : sites) {
+                        const auto& at = sites.get<ECS::Components::Transform>(b);
+                        if (std::abs(click_x - at.position.x.ToFloat()) > 6.0f ||
+                            std::abs(click_y - at.position.y.ToFloat()) > 6.0f) {
+                            continue;
+                        }
                         const auto* info = ConfigManager::Get().GetUnitInterface(
                             sites.get<ECS::Components::Identity>(b).unit_id);
                         const float reach = (info && info->footprint > 0)
                             ? static_cast<float>(info->footprint) * 0.5f : kPickRadius;
-                        if (!near_click(sites.get<ECS::Components::Transform>(b), reach)) continue;
-                        if (!ECS::Trade::CanTrade(registry, e, b)) continue;
-                        CommandQueue::Get().PushCommand(TradeCommand{e, b, Core::LocalPlayer()});
-                        if (first == entt::null) { first = e; partner = b; }
-                        break;
+                        if (near_click(at, reach)) { partner = b; break; }
                     }
-                }
-                if (first != entt::null) {
-                    Answered(registry, first, Audio::Voices::Order::Move, partner);
-                    return;
+                    if (partner != entt::null) {
+                        entt::entity first = entt::null;
+                        for (entt::entity e : sel_traders) {
+                            if (!ECS::Trade::CanTrade(registry, e, partner)) continue;
+                            CommandQueue::Get().PushCommand(TradeCommand{e, partner, Core::LocalPlayer()});
+                            if (first == entt::null) first = e;
+                        }
+                        if (first != entt::null) {
+                            Answered(registry, first, Audio::Voices::Order::Move, partner);
+                            return;
+                        }
+                    }
                 }
             }
 
@@ -2184,51 +2249,54 @@ void InputManager::ProcessEvent(const SDL_Event& event, ECS::Simulation& sim, Re
                 // pointer, or else the nearest building or object on the
                 // ground there, and among equals the frontmost. Units are
                 // found only by their art.
-                const auto wc = Rendering::Ground::Pick(sim.GetGrid(), dex + cam_x, dey + cam_y);
                 entt::entity best = entt::null;
-                float best_dist = 0.0f;
-                float best_depth = 0.0f;
-                int best_rank = -1;
-                for (auto e : view) {
-                    // What the player cannot see cannot be clicked.
-                    if (!ECS::Vision::Shows(registry, Core::LocalPlayer(), e)) continue;
-                    if (Rendering::EntityRenderer::PickedByArt(registry, e)) continue;
-                    const auto& t = view.get<ECS::Components::Transform>(e);
-                    const float ux = t.position.x.ToFloat();
-                    const float uy = t.position.y.ToFloat();
-                    const float ddx = ux - static_cast<float>(wc.first);
-                    const float ddy = uy - static_cast<float>(wc.second);
-                    const float d = ddx * ddx + ddy * ddy;
-                    // Within the pick radius, or on a building's footprint: a
-                    // Farm's field is ground, not art.
-                    const auto* identity = registry.try_get<ECS::Components::Identity>(e);
-                    const bool building = registry.all_of<ECS::Components::Building>(e);
-                    const bool on_footprint =
-                        building && identity != nullptr &&
-                        ECS::Buildings::FootprintBounds(t.position, identity->unit_id)
-                                .DistanceFrom({Fixed32(static_cast<float>(wc.first)),
-                                               Fixed32(static_cast<float>(wc.second))}) == Fixed32(0);
-                    if (d > 1.0f && !on_footprint) continue;
-                    const float depth = ux + uy;         // larger means nearer the viewer
-                    const int rank =
-                        view.get<ECS::Components::Selectable>(e).priority;
-                    // A higher selection priority wins regardless of
-                    // distance; among equals the nearer, then the frontmost.
-                    const bool nearer = d < best_dist - 0.02f;
-                    const bool level = std::abs(d - best_dist) <= 0.02f;
-                    const bool better = best == entt::null || rank > best_rank ||
-                                        (rank == best_rank && (nearer || (level && depth > best_depth)));
-                    if (better) {
-                        best = e;
-                        best_dist = d;
-                        best_depth = depth;
-                        best_rank = rank;
-                    }
-                }
                 if (const entt::entity art = Rendering::EntityRenderer::PickAt(registry, dex, dey);
                     art != entt::null && registry.all_of<ECS::Components::Selectable>(art) &&
                     ECS::Vision::Shows(registry, Core::LocalPlayer(), art)) {
                     best = art;
+                }
+                if (best == entt::null) {
+                    const auto wc = Rendering::Ground::Pick(sim.GetGrid(), dex + cam_x, dey + cam_y);
+                    float best_dist = 0.0f;
+                    float best_depth = 0.0f;
+                    int best_rank = -1;
+                    for (auto e : view) {
+                        const auto& t = view.get<ECS::Components::Transform>(e);
+                        const float ux = t.position.x.ToFloat();
+                        const float uy = t.position.y.ToFloat();
+                        const float ddx = ux - static_cast<float>(wc.first);
+                        const float ddy = uy - static_cast<float>(wc.second);
+                        if (std::abs(ddx) > 6.0f || std::abs(ddy) > 6.0f) continue;
+                        // What the player cannot see cannot be clicked.
+                        if (!ECS::Vision::Shows(registry, Core::LocalPlayer(), e)) continue;
+                        if (Rendering::EntityRenderer::PickedByArt(registry, e)) continue;
+                        const float d = ddx * ddx + ddy * ddy;
+                        // Within the pick radius, or on a building's footprint: a
+                        // Farm's field is ground, not art.
+                        const auto* identity = registry.try_get<ECS::Components::Identity>(e);
+                        const bool building = registry.all_of<ECS::Components::Building>(e);
+                        const bool on_footprint =
+                            building && identity != nullptr &&
+                            ECS::Buildings::FootprintBounds(t.position, identity->unit_id)
+                                    .DistanceFrom({Fixed32(static_cast<float>(wc.first)),
+                                                   Fixed32(static_cast<float>(wc.second))}) == Fixed32(0);
+                        if (d > 1.0f && !on_footprint) continue;
+                        const float depth = ux + uy;         // larger means nearer the viewer
+                        const int rank =
+                            view.get<ECS::Components::Selectable>(e).priority;
+                        // A higher selection priority wins regardless of
+                        // distance; among equals the nearer, then the frontmost.
+                        const bool nearer = d < best_dist - 0.02f;
+                        const bool level = std::abs(d - best_dist) <= 0.02f;
+                        const bool better = best == entt::null || rank > best_rank ||
+                                            (rank == best_rank && (nearer || (level && depth > best_depth)));
+                        if (better) {
+                            best = e;
+                            best_dist = d;
+                            best_depth = depth;
+                            best_rank = rank;
+                        }
+                    }
                 }
                 const SDL_Keymod mods = SDL_GetModState();
                 const bool adding = (mods & (KMOD_CTRL | KMOD_SHIFT | KMOD_GUI)) != 0;
@@ -2296,16 +2364,17 @@ void InputManager::ProcessEvent(const SDL_Event& event, ECS::Simulation& sim, Re
                 const SDL_Keymod mods = SDL_GetModState();
                 const bool adding = (mods & (KMOD_CTRL | KMOD_SHIFT | KMOD_GUI)) != 0;
                 std::vector<entt::entity> units, buildings;
-                for (auto e : view) {
+                auto owned_view = registry.view<ECS::Components::Transform, ECS::Components::Selectable,
+                                                ECS::Components::Owner>();
+                for (auto e : owned_view) {
+                    if (owned_view.get<ECS::Components::Owner>(e).player_id != Core::LocalPlayer()) continue;
                     // Scenery is never swept up by a box; the player's own
                     // sheep and turkeys are.
-                    if (view.get<ECS::Components::Selectable>(e).priority <= 0 &&
+                    if (owned_view.get<ECS::Components::Selectable>(e).priority <= 0 &&
                         !ECS::Animals::Herdable(registry, e)) {
                         continue;
                     }
-                    const auto* o = registry.try_get<ECS::Components::Owner>(e);
-                    if (o == nullptr || o->player_id != Core::LocalPlayer()) continue;
-                    const auto& t = view.get<ECS::Components::Transform>(e);
+                    const auto& t = owned_view.get<ECS::Components::Transform>(e);
                     auto sp = IsometricMath::WorldToScreen(t.position.x, t.position.y);
                     const float asx = sp.x - cam_x;
                     // Where it is drawn: on a hill, higher up the screen.

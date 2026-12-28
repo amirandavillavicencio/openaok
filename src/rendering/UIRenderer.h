@@ -224,10 +224,15 @@ public:
     static int BuildQueueSlots(ECS::Simulation& sim, int win_w, int win_h,
                                QueueSlot* out, int max_out);
 
-    // One card of a selected group, and the unit it stands for.
+    // One card of a selected group, and the unit it stands for. When more than
+    // kMaxSelectionCards units are selected, units are grouped by kind with
+    // `count` > 1 and summed hit points for the card's average health bar.
     struct SelectionCard {
         entt::entity unit = entt::null;
         SDL_Rect rect{0, 0, 0, 0};
+        int count = 1;
+        int hp_sum = 0;
+        int hp_max_sum = 0;
     };
     static constexpr int kMaxSelectionCards = 60;
     // The cards a group selection shows, for drawing and for clicking.
