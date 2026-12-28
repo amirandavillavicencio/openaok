@@ -56,6 +56,7 @@ Options Load() {
             }
         }
     }
+    options.game_speed = std::clamp(options.game_speed, 0, kGameSpeedCount - 1);
     for (int* size : {&options.top_bar_size, &options.panel_size, &options.text_size}) {
         *size = std::clamp(*size, kInterfaceSizeLeast, kInterfaceSizeMost);
     }

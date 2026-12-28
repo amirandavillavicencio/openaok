@@ -327,7 +327,7 @@ struct OptionsScreen {
     Button sizes[3];
     Slider music, sound, scroll;
     CheckBox taunts, one_click, two_button, widescreen, no_selection_limit, production_queue;
-    Slider top_bar, panel, text;   // the interface's sizes, 100% to 200%
+    Slider top_bar, panel, text, speed;   // interface sizes and game speed
     Button ok, cancel;
     int chosen_size = 1;
 };
@@ -359,6 +359,9 @@ void OpenOptions() {
     o.panel = SizeSlider(SDL_Rect{590, 315, 160, 22}, profile.panel_size);
     o.text = SizeSlider(SDL_Rect{590, 385, 160, 22}, profile.text_size);
     o.production_queue = CheckBox{SDL_Rect{590, 440, 30, 27}, profile.production_queue};
+    o.speed = Slider{SDL_Rect{590, 500, 160, 22},
+                     std::clamp(profile.game_speed, 0, Core::Profile::kGameSpeedCount - 1),
+                     Core::Profile::kGameSpeedCount - 1};
     o.ok = Button{SDL_Rect{37, 551, 160, 35}, "OK", Text::kBlackletter14};
     o.cancel = Button{SDL_Rect{217, 551, 163, 35}, Get(4002), Text::kBlackletter14};
 }
@@ -416,6 +419,16 @@ void DrawOptions(SDL_Renderer* r) {
     DrawCheckBox(r, theme, o.production_queue, S().mx, S().my, S().held);
     DrawText(r, Text::kGeorgia10B, o.production_queue.box.x + o.production_queue.box.w + 10,
              o.production_queue.box.y + 5, "Production Queue", ink, ink, Align::Left, false);
+    {
+        const int idx = std::clamp(o.speed.value, 0, Core::Profile::kGameSpeedCount - 1);
+        DrawText(r, Text::kGeorgia10B, o.speed.track.x, o.speed.track.y - 22,
+                 std::string("Game Speed: ") + Core::Profile::kGameSpeedLabel[idx],
+                 ink, ink, Align::Left, false);
+        DrawSlider(r, theme, o.speed);
+        DrawText(r, Text::kArial8, o.speed.track.x, o.speed.track.y + 24, "x1", ink, ink, Align::Left, false);
+        DrawText(r, Text::kArial8, o.speed.track.x + o.speed.track.w, o.speed.track.y + 24, "x10",
+                 ink, ink, Align::Right, false);
+    }
     DrawButton(r, theme, o.ok, StateOf(o.ok, S().mx, S().my, S().held));
     DrawButton(r, theme, o.cancel, StateOf(o.cancel, S().mx, S().my, S().held));
     DrawCloseBox(r, theme);
@@ -425,7 +438,7 @@ void OptionsEvent(const SDL_Event& e) {
     OptionsScreen& o = OptionsState();
     if (TypeIntoField(o.name, e)) return;
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
-        for (Slider* s : {&o.music, &o.sound, &o.scroll, &o.top_bar, &o.panel, &o.text}) {
+        for (Slider* s : {&o.music, &o.sound, &o.scroll, &o.top_bar, &o.panel, &o.text, &o.speed}) {
             if (DragSlider(*s, e.button.x, e.button.y)) return;
         }
         for (CheckBox* c : {&o.taunts, &o.one_click, &o.two_button, &o.widescreen, &o.no_selection_limit,
@@ -434,7 +447,7 @@ void OptionsEvent(const SDL_Event& e) {
         }
         o.name.focused = Hit(o.name.rect, e.button.x, e.button.y);
     } else if (e.type == SDL_MOUSEMOTION && S().held) {
-        for (Slider* s : {&o.music, &o.sound, &o.scroll, &o.top_bar, &o.panel, &o.text}) {
+        for (Slider* s : {&o.music, &o.sound, &o.scroll, &o.top_bar, &o.panel, &o.text, &o.speed}) {
             DragSlider(*s, e.motion.x, e.motion.y);
         }
     } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
@@ -452,6 +465,7 @@ void OptionsEvent(const SDL_Event& e) {
             profile.music_volume = o.music.value;
             profile.sound_volume = o.sound.value;
             profile.scroll_speed = o.scroll.value;
+            profile.game_speed = std::clamp(o.speed.value, 0, Core::Profile::kGameSpeedCount - 1);
             profile.audio_taunts = o.taunts.checked;
             profile.one_click_garrison = o.one_click.checked;
             profile.two_button_mouse = o.two_button.checked;

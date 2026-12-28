@@ -78,7 +78,7 @@ struct Shared {
     int option_size = 1;
     Slider music, sound, scroll;
     CheckBox taunts, one_click, two_button, no_selection_limit, production_queue;
-    Slider top_bar, panel, text;   // the interface's sizes
+    Slider top_bar, panel, text, speed;   // interface sizes and game speed
     // The Save Game dialog: the games already saved, and the name typed.
     ListBox saves;
     TextField save_name;
@@ -291,11 +291,14 @@ void OpenOptions(int w, int h) {
     s.one_click = CheckBox{SDL_Rect{ox + 250, oy + 291, 30, 27}, profile.one_click_garrison};
     s.two_button = CheckBox{SDL_Rect{ox + 250, oy + 319, 30, 27}, profile.two_button_mouse};
     s.no_selection_limit = CheckBox{SDL_Rect{ox + 250, oy + 347, 30, 27}, profile.no_selection_limit};
-    // The interface's sizes, in a column of their own on the right.
-    s.top_bar = SizeSlider(SDL_Rect{ox + 530, oy + 155, 120, 22}, profile.top_bar_size);
-    s.panel = SizeSlider(SDL_Rect{ox + 530, oy + 225, 120, 22}, profile.panel_size);
-    s.text = SizeSlider(SDL_Rect{ox + 530, oy + 295, 120, 22}, profile.text_size);
-    s.production_queue = CheckBox{SDL_Rect{ox + 505, oy + 340, 30, 27}, profile.production_queue};
+    // The interface's sizes and game speed, in a column of their own on the right.
+    s.top_bar = SizeSlider(SDL_Rect{ox + 530, oy + 135, 120, 22}, profile.top_bar_size);
+    s.panel = SizeSlider(SDL_Rect{ox + 530, oy + 190, 120, 22}, profile.panel_size);
+    s.text = SizeSlider(SDL_Rect{ox + 530, oy + 245, 120, 22}, profile.text_size);
+    s.speed = Slider{SDL_Rect{ox + 530, oy + 300, 120, 22},
+                     std::clamp(profile.game_speed, 0, Core::Profile::kGameSpeedCount - 1),
+                     Core::Profile::kGameSpeedCount - 1};
+    s.production_queue = CheckBox{SDL_Rect{ox + 505, oy + 345, 30, 27}, profile.production_queue};
 }
 
 void DrawOptionsDialog(SDL_Renderer* r, int w, int h) {
@@ -344,6 +347,13 @@ void DrawOptionsDialog(SDL_Renderer* r, int w, int h) {
     DrawSizeSlider(r, theme, s.top_bar, "Top Bar Size");
     DrawSizeSlider(r, theme, s.panel, "Panel Size");
     DrawSizeSlider(r, theme, s.text, "Text Size");
+    {
+        const int idx = std::clamp(s.speed.value, 0, Core::Profile::kGameSpeedCount - 1);
+        DrawText(r, Text::kGeorgia10B, s.speed.track.x, s.speed.track.y - 20,
+                 std::string("Speed: ") + Core::Profile::kGameSpeedLabel[idx],
+                 ink, ink, Align::Left, false);
+        DrawSlider(r, theme, s.speed);
+    }
     // The overview of what is being made (Profile::Options::production_queue),
     // likewise.
     DrawCheckBox(r, theme, s.production_queue, s.mx, s.my, s.held);
@@ -363,7 +373,7 @@ bool OptionsEventIn(const SDL_Event& e, int w, int h) {
     const Theme& theme = GameDialogTheme(Sin::kGameDialog, w, h);
     const OptionsLayout l = OptionsRects(theme);
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
-        for (Slider* slider : {&s.music, &s.sound, &s.scroll, &s.top_bar, &s.panel, &s.text}) {
+        for (Slider* slider : {&s.music, &s.sound, &s.scroll, &s.top_bar, &s.panel, &s.text, &s.speed}) {
             if (DragSlider(*slider, e.button.x, e.button.y)) return false;
         }
         for (CheckBox* c : {&s.taunts, &s.one_click, &s.two_button, &s.no_selection_limit, &s.production_queue}) {
@@ -374,7 +384,7 @@ bool OptionsEventIn(const SDL_Event& e, int w, int h) {
             }
         }
     } else if (e.type == SDL_MOUSEMOTION && s.held) {
-        for (Slider* slider : {&s.music, &s.sound, &s.scroll, &s.top_bar, &s.panel, &s.text}) {
+        for (Slider* slider : {&s.music, &s.sound, &s.scroll, &s.top_bar, &s.panel, &s.text, &s.speed}) {
             DragSlider(*slider, e.motion.x, e.motion.y);
         }
     } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
@@ -395,6 +405,7 @@ bool OptionsEventIn(const SDL_Event& e, int w, int h) {
             profile.music_volume = s.music.value;
             profile.sound_volume = s.sound.value;
             profile.scroll_speed = s.scroll.value;
+            profile.game_speed = std::clamp(s.speed.value, 0, Core::Profile::kGameSpeedCount - 1);
             profile.audio_taunts = s.taunts.checked;
             profile.one_click_garrison = s.one_click.checked;
             profile.two_button_mouse = s.two_button.checked;

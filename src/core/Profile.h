@@ -32,7 +32,7 @@ struct Options {
     int music_volume = 7;        // 0 (off) to 10 (high)
     int sound_volume = 8;
     int scroll_speed = 5;        // 0 (slow) to 10 (fast)
-    int game_speed = 1;          // 0 slow, 1 normal, 2 fast
+    int game_speed = 1;          // 0 slow (1x), 1 normal (1.5x), 2 fast (2x), 3 (3x), 4 (5x), 5 (10x)
     bool two_button_mouse = true;
     bool one_click_garrison = false;
     bool audio_taunts = true;
@@ -81,7 +81,11 @@ void Save(const Options& options);
 // The profile in use this run: read once, changed by the Options screens.
 Options& Current();
 
-// The game speeds Slow, Normal and Fast, in hundredths.
-constexpr int kGameSpeedPercent[3] = {100, 150, 200};
+// The game speeds in hundredths: original Slow (1x), Normal (1.5x), Fast (2x)
+// followed by the Total War speeds x3, x5 and x10.
+constexpr int kGameSpeedCount = 6;
+constexpr int kGameSpeedPercent[kGameSpeedCount] = {100, 150, 200, 300, 500, 1000};
+inline constexpr const char* kGameSpeedLabel[kGameSpeedCount] = {
+    "Slow (x1.0)", "Normal (x1.5)", "Fast (x2.0)", "x3.0", "x5.0", "x10.0"};
 
 } // namespace Core::Profile

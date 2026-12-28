@@ -1292,10 +1292,12 @@ GameEnd RunGame(HAL::Window& window, Rendering::Renderer& renderer, Core::GameSe
     // keep up plays the game slower, rather than showing it seldom.
     constexpr Micros kSimBudget{25000};
 
-    // The game's speed: Slow, Normal and Fast run the world at 1, 1.5 and 2
-    // times the dat's own rates. --screenshot runs at the dat's own.
-    int speed_percent = launch.screenshot_path.empty()
-        ? Core::Profile::kGameSpeedPercent[std::clamp(profile.game_speed, 0, 2)] : 100;
+    // The game's speed: Slow (1x), Normal (1.5x), Fast (2x), and Total War
+    // speeds x3, x5 and x10. --screenshot runs at 1x.
+    int speed_index = launch.screenshot_path.empty()
+        ? std::clamp(profile.game_speed, 0, Core::Profile::kGameSpeedCount - 1) : 0;
+    int last_profile_speed = profile.game_speed;
+    int speed_percent = Core::Profile::kGameSpeedPercent[speed_index];
 
     auto prev_time = std::chrono::high_resolution_clock::now();
     Micros accumulator{0};
@@ -1333,6 +1335,12 @@ GameEnd RunGame(HAL::Window& window, Rendering::Renderer& renderer, Core::GameSe
         auto frame_time = std::chrono::duration_cast<Micros>(now - prev_time);
         prev_time = now;
         if (frame_time > kMaxFrame) frame_time = kMaxFrame;
+        if (session.role == Net::Role::Offline && launch.screenshot_path.empty() &&
+            profile.game_speed != last_profile_speed) {
+            last_profile_speed = profile.game_speed;
+            speed_index = std::clamp(profile.game_speed, 0, Core::Profile::kGameSpeedCount - 1);
+            speed_percent = Core::Profile::kGameSpeedPercent[speed_index];
+        }
         const bool paused = session.role == Net::Role::Offline && GameDialogs::Paused();
         if (!paused) accumulator += frame_time * speed_percent / 100;
         const float dt = static_cast<float>(frame_time.count()) / 1000000.0f;
@@ -1350,14 +1358,21 @@ GameEnd RunGame(HAL::Window& window, Rendering::Renderer& renderer, Core::GameSe
             window.TranslateEvent(event);
             // A dialog over the game takes its input first.
             if (GameDialogs::HandleEvent(event, *sim)) continue;
-            // Game speed hotkeys (single player).
+            // Game speed hotkeys (single player): Slow (1x), Normal (1.5x),
+            // Fast (2x), x3, x5 and x10.
             if (event.type == SDL_KEYDOWN && session.role == Net::Role::Offline) {
                 if (Core::Hotkeys::Is(event.key, Core::Hotkeys::kGameCommands,
                                       Core::Hotkeys::kSpeedUp)) {
-                    speed_percent = speed_percent >= 150 ? 200 : 150;
+                    speed_index = std::min(speed_index + 1, Core::Profile::kGameSpeedCount - 1);
+                    speed_percent = Core::Profile::kGameSpeedPercent[speed_index];
+                    Rendering::Messages::Post(std::string("Game speed: ") +
+                                              Core::Profile::kGameSpeedLabel[speed_index]);
                 } else if (Core::Hotkeys::Is(event.key, Core::Hotkeys::kGameCommands,
                                              Core::Hotkeys::kSlowDown)) {
-                    speed_percent = speed_percent <= 150 ? 100 : 150;
+                    speed_index = std::max(speed_index - 1, 0);
+                    speed_percent = Core::Profile::kGameSpeedPercent[speed_index];
+                    Rendering::Messages::Post(std::string("Game speed: ") +
+                                              Core::Profile::kGameSpeedLabel[speed_index]);
                 }
             }
             Core::InputManager::Get().ProcessEvent(event, *sim, renderer);
