@@ -1,6 +1,7 @@
 #include "ecs/Victory.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <vector>
 
 #include "core/ConfigManager.h"
@@ -18,6 +19,7 @@
 #include "ecs/components/Health.h"
 #include "ecs/components/Garrison.h"
 #include "ecs/components/Identity.h"
+#include "ecs/components/Mortal.h"
 #include "ecs/components/Owner.h"
 #include "ecs/components/Relic.h"
 #include "ecs/components/Transform.h"
@@ -299,7 +301,11 @@ void Out(entt::registry& registry, State& state, Core::PlayerId player) {
     Timeline::Defeated(registry, player, score != nullptr ? score->clock_ms : 0);
 }
 
-void Win(entt::registry& registry, State& state, Core::PlayerId side_of) {
+void Win(entt::registry& registry, State& state, Core::PlayerId side_of, const char* reason = "explicit-command") {
+    std::printf("[Victory] winner-side=%u reason=%s mode=%s condition=%d\n",
+                static_cast<unsigned>(side_of), reason,
+                state.setup.regicide ? "regicide" : state.setup.death_match ? "deathmatch" : "random-map",
+                static_cast<int>(state.setup.victory));
     state.outcome.over = true;
     for (int p = 1; p < Core::kMaxPlayers; ++p) {
         if (!state.setup.players[p].active) continue;
@@ -342,6 +348,10 @@ bool HasKing(const entt::registry& registry, Core::PlayerId player) {
     for (auto k : kings) {
         if (kings.get<const Components::Identity>(k).unit_id != state->king_id) continue;
         if (kings.get<const Components::Owner>(k).player_id != player) continue;
+        // A sheltered unit has no Transform, so Combat::Alive cannot be used
+        // on it. Its holder being alive does not make a dead King alive.
+        if (kings.get<const Components::Health>(k).current_hp <= 0 ||
+            registry.all_of<Components::Dying>(k)) continue;
         if (const auto* inside = registry.try_get<Components::Garrisoned>(k)) {
             if (registry.valid(inside->building) && Combat::Alive(registry, inside->building)) return true;
             continue;
@@ -385,6 +395,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
             const auto player = static_cast<Core::PlayerId>(p);
             if (!state->setup.players[p].active || state->outcome.Defeated(player)) continue;
             if (HasKing(registry, player)) continue;
+            std::printf("[Victory] player=%u eliminated: no living owned king\n", static_cast<unsigned>(player));
             Out(registry, *state, player);
             Eliminate(registry, grid, player);
         }
@@ -393,13 +404,13 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
     // Wonders and relics count every tick; standing is taken once a second.
     if (state->setup.victory == Core::VictoryKind::Standard) {
         if (const Core::PlayerId wonder = CountWonders(registry, *state, dt_ms); wonder != 0) {
-            Win(registry, *state, wonder);
+            Win(registry, *state, wonder, "wonder-countdown");
             return;
         }
         const Core::PlayerId relics = RelicHolder(registry, *state, dt_ms);
         if (CountRelics(registry, relics, state->outcome.relic_holder, state->outcome.relic_ms,
                         Core::VictoryYears(state->setup, false), dt_ms)) {
-            Win(registry, *state, relics);
+            Win(registry, *state, relics, "relic-countdown");
             return;
         }
     }
@@ -409,7 +420,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
     switch (state->setup.victory) {
     case Core::VictoryKind::Score:
         if (const Core::PlayerId p = Scored(registry, *state); p != 0) {
-            Win(registry, *state, p);
+            Win(registry, *state, p, "score-goal");
             return;
         }
         break;
@@ -418,7 +429,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
         const int64_t limit = static_cast<int64_t>(state->goal.time) * kYearMs / 10;
         if (score != nullptr && state->goal.time > 0 && score->clock_ms >= limit) {
             if (const Core::PlayerId p = Highest(registry, *state); p != 0) {
-                Win(registry, *state, p);
+                Win(registry, *state, p, "time-limit");
             } else {
                 state->outcome.over = true;
             }
@@ -428,7 +439,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
     }
     case Core::VictoryKind::Custom:
         if (const Core::PlayerId p = Custom(registry, *state); p != 0) {
-            Win(registry, *state, p);
+            Win(registry, *state, p, "custom-goal");
             return;
         }
         break;
@@ -467,7 +478,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
     // its triggers end it.
     int seated = 0;
     for (int p = 1; p < Core::kMaxPlayers; ++p) seated += state->setup.players[p].active ? 1 : 0;
-    if (one_side && seated > 1) Win(registry, *state, left.back());
+    if (one_side && seated > 1) Win(registry, *state, left.back(), "last-surviving-side");
 }
 
 void Resign(entt::registry& registry, Physics::Grid& grid, Core::PlayerId player) {

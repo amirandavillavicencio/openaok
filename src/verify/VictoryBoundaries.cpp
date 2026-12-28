@@ -6,6 +6,7 @@
 #include "ecs/Cheats.h"
 #include "ecs/Garrisons.h"
 #include "ecs/Players.h"
+#include "ecs/Score.h"
 #include "ecs/Simulation.h"
 #include "ecs/Victory.h"
 #include "ecs/components/Health.h"
@@ -84,6 +85,31 @@ bool CheckVictoryBoundaries() {
             ECS::Victory::Update(reg, grid, 1000);
             if (!check(ECS::Victory::Read(reg)->Won(1), "last surviving side did not win")) return false;
             std::printf("[VictoryBoundaries] size=%d mode=%d passed\n", size, mode);
+        }
+    }
+    // Score victory is intentional only when selected, independently of gold.
+    for (int mode = 0; mode < 3; ++mode) {
+        auto setup = Core::DefaultSetup();
+        setup.regicide = mode == 2;
+        setup.death_match = mode == 1;
+        setup.victory = Core::VictoryKind::Score;
+        setup.victory_score = 1000;
+        ECS::Simulation sim;
+        sim.Init(setup);
+        auto& reg = sim.GetRegistry();
+        auto& scores = reg.ctx().get<ECS::Score::Table>();
+        for (auto& sheet : scores.sheets) sheet.total = 0;
+        scores.sheets[1].total = 999;
+        ECS::Victory::Update(reg, sim.GetGrid(), 1000);
+        if (ECS::Victory::Read(reg)->over) {
+            std::printf("victoryboundaries=FAIL score victory below goal\n");
+            return false;
+        }
+        scores.sheets[1].total = 1000;
+        ECS::Victory::Update(reg, sim.GetGrid(), 16);
+        if (!ECS::Victory::Read(reg)->Won(1)) {
+            std::printf("victoryboundaries=FAIL selected score goal did not win\n");
+            return false;
         }
     }
     std::printf("victoryboundaries=ok\n");
