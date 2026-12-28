@@ -50,7 +50,10 @@ constexpr uint32_t kFirstFile = 60001;
 // scaled from it to the limit.
 constexpr int kScriptPopulationMost = 200;
 const char* const kPopulationConstants[] = {
-    "pop-cap",          "unit-max",            "deathmatch-unit-max", "five-percent-pop",
+    // five-percent-pop is also the scripts' defeat/recovery threshold at
+    // five minutes. Scaling 10 to 500 makes viable Total War AIs resign.
+    // Keep that original threshold; economic/military capacity still scales.
+    "pop-cap",          "unit-max",            "deathmatch-unit-max",
     "ten-percent-pop",  "fifteen-percent-pop", "twenty-percent-pop",  "thirty-percent-pop",
 };
 

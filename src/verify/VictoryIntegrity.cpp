@@ -6,6 +6,7 @@
 #include "ecs/Score.h"
 #include "ecs/Diplomacy.h"
 #include "save/Save.h"
+#include "ai/Brain.h"
 #include "ecs/components/Identity.h"
 #include "ecs/components/Owner.h"
 #include "ecs/components/Relic.h"
@@ -18,6 +19,22 @@ bool CheckVictoryIntegrity() {
         std::printf("[VictoryIntegrity] %s=%s\n", name, pass ? "ok" : "FAIL");
         ok &= pass;
     };
+    {
+        auto setup = Core::DefaultSetup();
+        setup.population_limit = 10000;
+        setup.players[2].computer = true;
+        ECS::Simulation sim;
+        sim.Init(setup);
+        const auto* brains = sim.GetRegistry().ctx().find<AI::Brains>();
+        bool found = false;
+        if (brains) for (const auto& brain : brains->brains) for (const auto& constant : brain.program.constants) {
+            if (constant.first == "five-percent-pop") {
+                found = true;
+                expect(constant.second == 10, "total-war-ai-keeps-original-resignation-threshold");
+            }
+        }
+        expect(found, "real-ai-resignation-constant-loaded");
+    }
     {
         auto setup = Core::DefaultSetup();
         setup.victory = Core::VictoryKind::Score;

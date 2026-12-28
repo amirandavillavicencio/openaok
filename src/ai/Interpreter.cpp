@@ -2,6 +2,7 @@
 
 #include "ai/Actions.h"
 #include "ai/Facts.h"
+#include "ecs/Victory.h"
 
 namespace AI {
 
@@ -78,6 +79,11 @@ void Pass(Turn& turn) {
         const Script::Rule& rule = program.rules[r];
         bool disable = false;
         for (uint32_t a = 0; a < rule.action_count; ++a) {
+            if (turn.registry && program.actions[rule.first_action + a].id == static_cast<uint16_t>(Lang::Action::Resign)) {
+                const std::string file = rule.file < program.files.size() ? program.files[rule.file] : "unknown";
+                const std::string reason = "ai-resign-rule:" + file + ":" + std::to_string(rule.line);
+                ECS::Victory::Snapshot(*turn.registry, reason.c_str());
+            }
             Actions::Run(turn, program.actions[rule.first_action + a], disable);
         }
         if (disable) mind.enabled[r] = 0;
