@@ -633,7 +633,8 @@ bool InputManager::HandleHotkey(const SDL_KeyboardEvent& key, ECS::Simulation& s
         const auto& cmd = commands[i];
         if (cmd.hotkey_group < 0 || cmd.hotkey_item < 0) continue;
         if (!Hotkeys::Is(key, cmd.hotkey_group, cmd.hotkey_item)) continue;
-        RunCommand(sim, cmd, (mod & KMOD_SHIFT) ? 5 : 1);
+        const int times = (mod & KMOD_SHIFT) ? 5 : Rendering::UIRenderer::TrainBatch();
+        RunCommand(sim, cmd, times);
         return true;
     }
     // Delete deletes a building too, which has no button for it.
@@ -1134,7 +1135,7 @@ void InputManager::RunCommand(ECS::Simulation& sim, const Rendering::UIRenderer:
     // player is told.
     if (const int refusal = Rendering::UIRenderer::Refusal(sim, cmd); refusal >= 0) {
         Rendering::Messages::Post(Core::Strings::Get(refusal));
-        if (refusal != Rendering::UIRenderer::kNeedHouses) return;
+        if (refusal != Rendering::UIRenderer::kNeedHouses || times >= 10) return;
     }
     const Rendering::UIRenderer::Action action = Rendering::UIRenderer::ActivateCommand(cmd);
     switch (action) {
@@ -1213,10 +1214,8 @@ void InputManager::RunCommand(ECS::Simulation& sim, const Rendering::UIRenderer:
         if (building != entt::null) {
             std::vector<entt::entity> others;
             ECS::Selection::Alike(registry, Core::LocalPlayer(), building, others);
-            for (int n = 0; n < times; ++n) {
-                CommandQueue::Get().PushCommand(TrainCommand{
-                    building, cmd.unit_id, Core::LocalPlayer(), others});
-            }
+            CommandQueue::Get().PushCommand(TrainCommand{
+                building, cmd.unit_id, Core::LocalPlayer(), others, times});
         }
         break;
     }
@@ -1559,6 +1558,14 @@ void InputManager::ProcessEvent(const SDL_Event& event, ECS::Simulation& sim, Re
                 }
             }
 
+            // Mass recruitment batch selector (x1 / x10 / x50 / x100) on the
+            // building panel.
+            if (const int batch = Rendering::UIRenderer::TrainBatchAt(sim, panel.w, last_win_h, px, py);
+                batch > 0) {
+                Rendering::UIRenderer::SetTrainBatch(batch);
+                return;
+            }
+
             // Command buttons, hit-tested against the very list the panel drew.
             Rendering::UIRenderer::Command commands[Rendering::UIRenderer::kCommandSlots];
             const int command_count = Rendering::UIRenderer::BuildCommands(
@@ -1568,8 +1575,15 @@ void InputManager::ProcessEvent(const SDL_Event& event, ECS::Simulation& sim, Re
                 const auto& cmd = commands[i];
                 if (px < cmd.rect.x || px >= cmd.rect.x + cmd.rect.w) continue;
                 if (py < cmd.rect.y || py >= cmd.rect.y + cmd.rect.h) continue;
-                // Shift asks for five.
-                RunCommand(sim, cmd, (SDL_GetModState() & KMOD_SHIFT) ? 5 : 1);
+                // Modifiers: Ctrl+Shift = 100, Alt = 50, Ctrl = 10, Shift = 5,
+                // otherwise the active panel batch (x1 by default).
+                const SDL_Keymod mods = SDL_GetModState();
+                int times = Rendering::UIRenderer::TrainBatch();
+                if ((mods & KMOD_CTRL) && (mods & KMOD_SHIFT)) times = 100;
+                else if (mods & KMOD_ALT) times = 50;
+                else if (mods & KMOD_CTRL) times = 10;
+                else if (mods & KMOD_SHIFT) times = 5;
+                RunCommand(sim, cmd, times);
                 return; // Consume, whether or not the button could be used
             }
 

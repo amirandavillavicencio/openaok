@@ -14,8 +14,9 @@ struct QueueItem {
 // What a building has been told to make, in order. A fixed array, inline
 // with the building: a queue is short and bounded.
 struct ProductionQueue {
-    // How many items one building's queue holds.
-    static constexpr int kCapacity = 15;
+    // How many items one building's queue holds (expanded to support mass
+    // recruitment batches of 10, 50 and 100 at a single building).
+    static constexpr int kCapacity = 120;
 
     QueueItem items[kCapacity] = {};   // front first
     int count = 0;

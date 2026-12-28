@@ -145,6 +145,32 @@ Refusal Enqueue(entt::registry& registry, entt::entity building, int unit_id,
     return Refusal::None;
 }
 
+int EnqueueBatch(entt::registry& registry, entt::entity first,
+                 const std::vector<entt::entity>& others, int unit_id,
+                 Core::PlayerId player, int count, bool respect_population) {
+    if (count <= 0) return 0;
+    const R::UnitRules* rules = Players::UnitOf(registry, player, unit_id);
+    if (rules == nullptr || !rules->enabled) return 0;
+    int limit = count;
+    if (respect_population) {
+        const int pop_cost = Population::CostOf(*rules);
+        if (pop_cost > 0) {
+            const int committed = Population::Used(registry, player) + Population::Queued(registry, player);
+            const int cap = Population::Capacity(registry, player);
+            const int room = std::max(0, cap - committed);
+            limit = std::min(limit, room / pop_cost);
+        }
+    }
+    int queued = 0;
+    for (int n = 0; n < limit; ++n) {
+        const entt::entity at = others.empty() ? first : Fewest(registry, first, others, unit_id, player);
+        if (at == entt::null) break;
+        if (Enqueue(registry, at, unit_id, player) != Refusal::None) break;
+        ++queued;
+    }
+    return queued;
+}
+
 namespace {
 
 // Of `first` and `others`, the one owned, finished, of kind `location` and

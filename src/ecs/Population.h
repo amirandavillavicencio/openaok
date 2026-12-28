@@ -24,6 +24,9 @@ int CostOf(const Core::Rules::UnitRules& unit);
 // Units the player has, counting those in training.
 int Used(const entt::registry& registry, Core::PlayerId player);
 
+// Population cost of units waiting in queues (not yet started training).
+int Queued(const entt::registry& registry, Core::PlayerId player);
+
 // Units the player can support, never more than the lobby's limit.
 int Capacity(const entt::registry& registry, Core::PlayerId player);
 

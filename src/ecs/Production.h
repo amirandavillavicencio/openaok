@@ -43,6 +43,15 @@ enum class Refusal : uint8_t {
 Refusal Enqueue(entt::registry& registry, entt::entity building, int unit_id,
                 Core::PlayerId player);
 
+// Queues up to `count` of `unit_id` shared across `first` and `others`,
+// stopping as soon as resources run out, queues are full, or (when
+// `respect_population` is true, as in mass recruitment batches of 10/50/100)
+// queueing another unit would exceed the player's population capacity.
+// Returns the number of units actually queued.
+int EnqueueBatch(entt::registry& registry, entt::entity first,
+                 const std::vector<entt::entity>& others, int unit_id,
+                 Core::PlayerId player, int count, bool respect_population);
+
 // Of `first` and `others`, the building to queue `unit_id` at for `player`:
 // owned, finished, training it and with room, the one with the fewest items
 // queued, the earliest of them on a tie, `first` before `others`. Null when

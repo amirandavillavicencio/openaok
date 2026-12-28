@@ -284,6 +284,14 @@ public:
     static void SetGameSpeed(int percent);
     static void DrawTimePanels(ECS::Simulation& sim, SDL_Renderer* sdl_r, int win_w, int win_h);
 
+    // Active mass-recruitment batch size (1, 10, 50 or 100) for unit training
+    // buttons and hotkeys. Defaults to 1 (classic single-unit recruitment).
+    static int TrainBatch();
+    static void SetTrainBatch(int batch);
+    // Hit-tests the x1/x10/x50/x100 buttons on the unit panel in panel-space
+    // coordinates; returns the batch value or 0 when missed.
+    static int TrainBatchAt(ECS::Simulation& sim, int win_w, int win_h, int x, int y);
+
     // One thing the player's buildings are making, for the overview: a
     // technology, or a kind of unit with how many of it are queued; and how
     // far the one furthest along is, `done` of `total` milliseconds (total 0

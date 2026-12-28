@@ -721,9 +721,16 @@ void Execute(entt::registry& registry, Physics::Grid& grid, const Core::Command&
         } else if constexpr (std::is_same_v<T, Core::ComputerResourceCommand>) {
             ComputerResource(registry, cmd);
         } else if constexpr (std::is_same_v<T, Core::TrainCommand>) {
-            const entt::entity at = cmd.others.empty()
-                ? cmd.building : Production::Fewest(registry, cmd.building, cmd.others, cmd.unit_id, cmd.player);
-            Production::Enqueue(registry, at != entt::null ? at : cmd.building, cmd.unit_id, cmd.player);
+            if (cmd.count > 1) {
+                // Mass recruitment batches (10/50/100) respect both resources
+                // and population capacity; Shift+5 keeps classic behaviour.
+                Production::EnqueueBatch(registry, cmd.building, cmd.others, cmd.unit_id, cmd.player,
+                                         cmd.count, cmd.count >= 10);
+            } else {
+                const entt::entity at = cmd.others.empty()
+                    ? cmd.building : Production::Fewest(registry, cmd.building, cmd.others, cmd.unit_id, cmd.player);
+                Production::Enqueue(registry, at != entt::null ? at : cmd.building, cmd.unit_id, cmd.player);
+            }
         } else if constexpr (std::is_same_v<T, Core::CancelTrainCommand>) {
             Production::Cancel(registry, cmd.building, cmd.slot, cmd.player);
         } else if constexpr (std::is_same_v<T, Core::ResearchCommand>) {

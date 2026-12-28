@@ -280,6 +280,7 @@ struct Hud {
     bool statistics = false;
     bool clock = false;
     int speed_percent = 150;
+    int train_batch = 1;
     int minimap_mode = 0;
     // A line for the lower-left corner from whoever knows what the cursor is
     // over in the world, for this frame only.
@@ -818,6 +819,56 @@ bool UIRenderer::OverInterface(int win_w, int win_h, int x, int y) {
     return py >= split && PointOverHud(panel.w, win_h, px, py);
 }
 void UIRenderer::SetGameSpeed(int percent) { HudState().speed_percent = percent; }
+int UIRenderer::TrainBatch() { return HudState().train_batch; }
+void UIRenderer::SetTrainBatch(int batch) {
+    if (batch == 1 || batch == 10 || batch == 50 || batch == 100) HudState().train_batch = batch;
+}
+
+namespace {
+
+constexpr int kTrainBatches[4] = {1, 10, 50, 100};
+
+bool BuildingTrainsUnits(const entt::registry& registry, entt::entity building) {
+    if (building == entt::null || !registry.valid(building)) return false;
+    const auto* site = registry.try_get<ECS::Components::Building>(building);
+    const auto* owner = registry.try_get<ECS::Components::Owner>(building);
+    const auto* id = registry.try_get<ECS::Components::Identity>(building);
+    if (site == nullptr || owner == nullptr || id == nullptr) return false;
+    if (owner->player_id != LocalViewer() || site->state != ECS::Components::BuildingState::Complete) {
+        return false;
+    }
+    const ECS::Players::Player* p = ECS::Players::Find(registry, LocalViewer());
+    if (p == nullptr) return false;
+    const int here = id->unit_id;
+    for (const auto& u : p->units) {
+        if (u.valid && u.enabled && u.train_loc == here && u.button > 0) return true;
+    }
+    return false;
+}
+
+SDL_Rect TrainBatchRect(const HudLayout& layout, int index) {
+    constexpr int kW = 33;
+    constexpr int kH = 18;
+    constexpr int kGap = 2;
+    const int total = 4 * kW + 3 * kGap;
+    const int x0 = layout.selection.x + layout.selection.w - total - 4;
+    const int y0 = layout.selection.y + layout.selection.h - kH - 4;
+    return SDL_Rect{x0 + index * (kW + kGap), y0, kW, kH};
+}
+
+} // namespace
+
+int UIRenderer::TrainBatchAt(ECS::Simulation& sim, int win_w, int win_h, int x, int y) {
+    (void)win_h;
+    const entt::entity building = SelectedBuilding(sim);
+    if (!BuildingTrainsUnits(sim.GetRegistry(), building)) return 0;
+    const HudLayout& layout = Lay(win_w);
+    for (int i = 0; i < 4; ++i) {
+        const SDL_Rect r = TrainBatchRect(layout, i);
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return kTrainBatches[i];
+    }
+    return 0;
+}
 
 namespace {
 
@@ -1145,6 +1196,7 @@ void UIRenderer::NewGame() {
     Hud& hud = HudState();
     hud.page = kPageRoot;
     hud.following = entt::null;
+    hud.train_batch = 1;
     hud.world_hint = -1;
     hud.dialog_request = -1;
 }
@@ -2534,6 +2586,29 @@ void DrawUnitPanel(SDL_Renderer* sdl_r, ECS::Simulation& sim, int win_w, int win
         const int inside = ECS::Garrisons::Count(registry, selected);
         StatLine(sdl_r, layout, row++, kStatGarrison,
                  std::to_string(inside) + "/" + std::to_string(room));
+    }
+
+    // Mass recruitment selector (x1, x10, x50, x100) for finished production
+    // buildings, styled as classic beveled parchment buttons.
+    if (BuildingTrainsUnits(registry, selected)) {
+        static const char* kLabels[4] = {"x1", "x10", "x50", "x100"};
+        const int active = HudState().train_batch;
+        for (int i = 0; i < 4; ++i) {
+            const SDL_Rect r = TrainBatchRect(layout, i);
+            const bool on = active == kTrainBatches[i];
+            const SDL_Color bg = on ? SDL_Color{122, 92, 54, 220} : SDL_Color{188, 158, 114, 190};
+            Fill(sdl_r, r.x + 2, r.y + 2, r.w - 4, r.h - 4, bg);
+            Bevel(sdl_r, r.x, r.y, r.w, r.h, on);
+            const int tw = Text::Width(Text::kArial8, kLabels[i]);
+            const int th = Text::Height(Text::kArial8);
+            const int tx = r.x + (r.w - tw) / 2;
+            const int ty = r.y + (r.h - th) / 2;
+            if (on) {
+                Text::DrawShadowed(sdl_r, Text::kArial8, tx, ty, kLabels[i], kWhite, kBlack);
+            } else {
+                Text::Draw(sdl_r, Text::kArial8, tx, ty, kLabels[i], kBlack);
+            }
+        }
     }
 
     // The production queue, for one of the player's own buildings: what it is

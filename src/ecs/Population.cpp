@@ -49,6 +49,24 @@ int Used(const entt::registry& registry, Core::PlayerId player) {
            InTraining(registry, player);
 }
 
+int Queued(const entt::registry& registry, Core::PlayerId player) {
+    int waiting = 0;
+    auto producing = registry.view<const Components::Owner,
+                                   const Components::ProductionQueue>();
+    for (auto entity : producing) {
+        if (producing.get<const Components::Owner>(entity).player_id != player) continue;
+        const auto& queue = producing.get<const Components::ProductionQueue>(entity);
+        const int start = queue.training ? 1 : 0;
+        for (int i = start; i < queue.count; ++i) {
+            if (queue.items[i].tech) continue;
+            if (const R::UnitRules* unit = Players::UnitOf(registry, player, queue.items[i].id)) {
+                waiting += CostOf(*unit);
+            }
+        }
+    }
+    return waiting;
+}
+
 int Capacity(const entt::registry& registry, Core::PlayerId player) {
     const Players::Player* p = Players::Find(registry, player);
     if (p == nullptr) return 0;

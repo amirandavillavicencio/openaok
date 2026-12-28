@@ -65,6 +65,7 @@ struct TrainCommand {
     int unit_id;
     PlayerId player;
     std::vector<entt::entity> others = {};
+    int count = 1;
 };
 
 // Take a unit back out of a building's queue, refunding what it cost.
