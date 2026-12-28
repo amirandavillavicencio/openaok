@@ -602,7 +602,7 @@ std::vector<std::pair<int, int>> MapGenerator::GenerateFromScript(
         int x = 0, y = 0, r = 0;
     };
     struct ZoneGrid {
-        static constexpr int kShift = 4; // 16x16 tile cells
+        enum { kShift = 4 }; // 16x16 tile cells
         int cols = 0;
         int rows = 0;
         int max_r = 0;
