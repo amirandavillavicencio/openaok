@@ -156,9 +156,12 @@ ApproachResult FindStandingSpot(const Physics::Grid& grid,
         if (!grid.Passable(request.layer, x, y)) return false;
         if (region >= 0 && RegionAt(grid, x, y, request.layer) != region) return false;
         for (size_t i = 0; i < request.taken_count; ++i) {
-            const Core::Fixed32 gap = Core::FixedMath::Distance(
-                spot.x - request.taken[i].x, spot.y - request.taken[i].y);
-            if (gap < (request.taken_room != nullptr ? request.taken_room[i] : request.clearance)) {
+            const Core::Fixed32 room = request.taken_room != nullptr ? request.taken_room[i] : request.clearance;
+            const Core::Fixed32 dx = spot.x - request.taken[i].x;
+            const Core::Fixed32 dy = spot.y - request.taken[i].y;
+            if (Core::FixedMath::Abs(dx) >= room || Core::FixedMath::Abs(dy) >= room) continue;
+            const Core::Fixed32 gap = Core::FixedMath::Distance(dx, dy);
+            if (gap < room) {
                 result.full = true;
                 return false;
             }

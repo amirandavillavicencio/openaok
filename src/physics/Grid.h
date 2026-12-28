@@ -51,24 +51,24 @@ constexpr uint8_t kGateLocked = 0x80;
 // on it. They are stored apart because they change apart: a felled tree frees
 // its tile; a dock stands on water.
 struct Tile {
-    Core::TerrainType terrain = Core::TerrainType::Grass1;
     int elevation = 0;
-    // Land units may be here: the ground allows it and nothing blocks it.
-    bool is_walkable = true;
-    // Something stands here -- a tree, a mine, a building. Nothing else is
-    // built on it.
-    bool blocked = false;
-    // What stands here lets units through it: a Town Center's open ground,
-    // which the dat gives no obstruction.
-    bool walk_through = false;
-    bool has_tree = false;
+    Core::TerrainType terrain = Core::TerrainType::Grass1;
     // The same for every other layer, a bit each (bit n: layer n). Land keeps
-    // its own flag above, which the map generator writes directly.
+    // its own flag below, which the map generator writes directly.
     uint8_t passable = 0;
     // A gate stands here (0: none): its owner, and kGateLocked when locked.
     // The tile is blocked like any building's; a keyed land layer finds it
     // open when the gate opens for that key.
     uint8_t gate = 0;
+    // Land units may be here: the ground allows it and nothing blocks it.
+    bool is_walkable : 1 = true;
+    // Something stands here -- a tree, a mine, a building. Nothing else is
+    // built on it.
+    bool blocked : 1 = false;
+    // What stands here lets units through it: a Town Center's open ground,
+    // which the dat gives no obstruction.
+    bool walk_through : 1 = false;
+    bool has_tree : 1 = false;
 };
 
 // One change to a tile's ground during play: a farm planted, a foundation

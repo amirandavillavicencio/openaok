@@ -33,6 +33,13 @@ const Core::Fixed32 kInside = Core::Fixed32(2) / Core::Fixed32(100);
 // How many times a route is planned again on one order for ground that has
 // closed across it, before the order is given up.
 constexpr int8_t kMostReplans = 4;
+// Caps synchronous replans in a single tick so a sudden gate lock or obstacle
+// in front of a huge army spreads replanning smoothly across ticks.
+constexpr int kMaxReplansPerTick = 24;
+// Bounds per-unit separation work in dense chokepoints.
+constexpr int kMaxPushNeighbors = 12;
+// Only run corner-cutting BodyClear across legs up to this many tiles.
+const Core::Fixed32 kMaxCornerCutLeg(32);
 
 // A unit that comes up against someone standing on its goal takes the
 // nearest free place round the goal: on square rings this far apart -- the
@@ -139,21 +146,28 @@ Components::Vector2D KeptApart(const Navigation::Traffic& traffic, const Physics
     const int tx = Physics::TileOf(at.x);
     const int ty = Physics::TileOf(at.y);
     Core::Fixed32 push_x{}, push_y{};
-    for (int y = ty - 1; y <= ty + 1; ++y) {
+    int pushed_neighbors = 0;
+    for (int y = ty - 1; y <= ty + 1 && pushed_neighbors < kMaxPushNeighbors; ++y) {
         if (y < 0 || y >= traffic.height) continue;
         const int x0 = std::max(0, tx - 1);
         const int x1 = std::min(traffic.width - 1, tx + 1);
         if (x0 > x1) continue;
         const size_t row = static_cast<size_t>(y) * traffic.width;
-        for (int32_t i = traffic.first[row + x0]; i < traffic.first[row + x1 + 1]; ++i) {
+        for (int32_t i = traffic.first[row + x0]; i < traffic.first[row + x1 + 1] && pushed_neighbors < kMaxPushNeighbors; ++i) {
             const Navigation::Body& b = traffic.bodies[static_cast<size_t>(i)];
             if (b.entity == self || b.entity == target) continue;
             const Core::Fixed32 need = (b.radius + radius) * kKeepApart;
             const Core::Fixed32 dx = at.x - b.x;
             const Core::Fixed32 dy = at.y - b.y;
             if (Core::FixedMath::Abs(dx) >= need || Core::FixedMath::Abs(dy) >= need) continue;
+            // Fast integer squared-distance reject before calling Sqrt.
+            const int64_t dx16 = dx.value >> 16;
+            const int64_t dy16 = dy.value >> 16;
+            const int64_t need16 = (need.value >> 16) + 1;
+            if (dx16 * dx16 + dy16 * dy16 >= need16 * need16) continue;
             const Core::Fixed32 d = Core::FixedMath::Distance(dx, dy);
             if (d >= need) continue;
+            ++pushed_neighbors;
             if (d.value == 0) {
                 // Right on top of it: out to the side of the step, the side
                 // set by which of the two is the elder.
@@ -209,10 +223,9 @@ Components::Vector2D KeptApart(const Navigation::Traffic& traffic, const Physics
 
 // The free place round `goal` nearest `from`, on the rings about it, that a
 // straight walk from `from` reaches; false when there is none.
-bool PlaceRound(const entt::registry& registry, const Physics::Grid& grid, const Navigation::Traffic& traffic,
-                entt::entity self, Components::Vector2D goal, Components::Vector2D from, Core::Fixed32 radius,
-                Components::Vector2D& out) {
-    const Physics::Layer layer = Navigation::LayerOf(registry, grid, self);
+bool PlaceRound(const Physics::Grid& grid, const Navigation::Traffic& traffic,
+                Physics::Layer layer, entt::entity self, Components::Vector2D goal,
+                Components::Vector2D from, Core::Fixed32 radius, Components::Vector2D& out) {
     for (int ring = 1; ring <= kRings; ++ring) {
         bool found = false;
         Core::Fixed32 best{};
@@ -221,8 +234,10 @@ bool PlaceRound(const entt::registry& registry, const Physics::Grid& grid, const
                 if (std::max(std::abs(j), std::abs(k)) != ring) continue;
                 const Components::Vector2D at{goal.x + kRingSpacing * Core::Fixed32(j),
                                               goal.y + kRingSpacing * Core::Fixed32(k)};
-                if (!grid.InBounds(Physics::TileOf(at.x), Physics::TileOf(at.y))) continue;
-                if (!Navigation::CanStand(registry, grid, self, at) || Taken(traffic, self, at, radius)) continue;
+                const int ax = Physics::TileOf(at.x);
+                const int ay = Physics::TileOf(at.y);
+                if (!grid.InBounds(ax, ay)) continue;
+                if (!grid.Passable(layer, ax, ay) || Taken(traffic, self, at, radius)) continue;
                 if (!Pathfinding::AStar::MiddleClear(grid, from, at, layer)) continue;
                 const Core::Fixed32 apart = Core::FixedMath::Distance(at.x - from.x, at.y - from.y);
                 if (!found || apart < best) {
@@ -256,6 +271,7 @@ void MovementSystem::Update(entt::registry& registry, const Physics::Grid& grid,
     const auto& workers = registry.storage<Components::Worker>();
     const auto& bodies = registry.storage<Components::Transform>();
     const Players::Table* table = Players::TableOf(registry);
+    int replans_this_tick = 0;
     auto view = registry.view<Components::Transform, Components::Path, Components::Sprite>();
     for (auto entity : view) {
         auto& transform = view.get<Components::Transform>(entity);
@@ -286,11 +302,14 @@ void MovementSystem::Update(entt::registry& registry, const Physics::Grid& grid,
         // Near a corner with the next one in sight, the corner is cut.
         if (path.current_waypoint_index + 1 < path.waypoints.size()) {
             const auto& corner = path.waypoints[path.current_waypoint_index];
-            if (Core::FixedMath::Distance(corner.x - transform.position.x,
-                                          corner.y - transform.position.y) <= kLookAhead &&
-                Pathfinding::AStar::BodyClear(grid, transform.position,
-                                              path.waypoints[path.current_waypoint_index + 1],
-                                              layer, radius)) {
+            const auto& after = path.waypoints[path.current_waypoint_index + 1];
+            const Core::Fixed32 cdx = corner.x - transform.position.x;
+            const Core::Fixed32 cdy = corner.y - transform.position.y;
+            if (Core::FixedMath::Abs(cdx) <= kLookAhead && Core::FixedMath::Abs(cdy) <= kLookAhead &&
+                Core::FixedMath::Abs(after.x - transform.position.x) <= kMaxCornerCutLeg &&
+                Core::FixedMath::Abs(after.y - transform.position.y) <= kMaxCornerCutLeg &&
+                Core::FixedMath::Distance(cdx, cdy) <= kLookAhead &&
+                Pathfinding::AStar::BodyClear(grid, transform.position, after, layer, radius)) {
                 ++path.current_waypoint_index;
             }
         }
@@ -374,7 +393,15 @@ void MovementSystem::Update(entt::registry& registry, const Physics::Grid& grid,
         if (aimed && in_range(at)) {
             arrived = true;
         }
-        if (closed && !arrived && !Replan(registry, grid, entity, path, transform)) arrived = true;
+        if (closed && !arrived) {
+            if (replans_this_tick < kMaxReplansPerTick) {
+                ++replans_this_tick;
+                if (!Replan(registry, grid, entity, path, transform)) arrived = true;
+            } else {
+                // Defer replanning to the next tick to avoid frame spikes.
+                continue;
+            }
+        }
         // Another unit stands where it was going: a unit sent there moves on
         // to the free place nearest it round the goal, rather than standing
         // over others. Something that never walks -- a relic -- it comes up
@@ -388,7 +415,7 @@ void MovementSystem::Update(entt::registry& registry, const Physics::Grid& grid,
         const auto* worker = workers.contains(entity) ? &workers.get(entity) : nullptr;
         const bool sent = worker == nullptr || worker->state == Core::UnitState::Idle;
         if (blocked && walker && sent && traffic != nullptr && path.moved_on < kMostMovesOn &&
-            PlaceRound(registry, grid, *traffic, entity, path.goal, at, radius, place)) {
+            PlaceRound(grid, *traffic, layer, entity, path.goal, at, radius, place)) {
             path.waypoints.assign(1, place);
             path.current_waypoint_index = 0;
             path.goal = place;

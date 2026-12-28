@@ -117,8 +117,11 @@ struct SharedWalks {
     std::vector<SharedWalk> walks;
 };
 // Within this many tiles of a shared walk's start, across and along, a unit
-// takes it.
+// takes it. Formation moves with slightly offset slots share a spine route
+// within kFormationShareReach so thousands of soldiers don't each run full A*.
 const Core::Fixed32 kShareReach(2);
+const Core::Fixed32 kFormationShareReach(12);
+constexpr size_t kMaxSharedWalks = 64;
 
 } // namespace
 
@@ -219,17 +222,38 @@ Components::Path Route(const entt::registry& registry, const Physics::Grid& grid
     static std::vector<Pathfinding::Standing> standing;
     standing.clear();
     if (const Traffic* traffic = TrafficOf(registry)) {
-        const int x0 = std::max(0, std::min(Physics::TileOf(from.x), Physics::TileOf(to.x)) - kStandingReach);
-        const int y0 = std::max(0, std::min(Physics::TileOf(from.y), Physics::TileOf(to.y)) - kStandingReach);
-        const int x1 = std::min(traffic->width - 1, std::max(Physics::TileOf(from.x), Physics::TileOf(to.x)) + kStandingReach);
-        const int y1 = std::min(traffic->height - 1, std::max(Physics::TileOf(from.y), Physics::TileOf(to.y)) + kStandingReach);
-        for (int ty = y0; ty <= y1; ++ty) {
-            const size_t row = static_cast<size_t>(ty) * traffic->width;
-            for (int32_t i = traffic->first[row + x0]; i < traffic->first[row + x1 + 1]; ++i) {
-                const Body& b = traffic->bodies[static_cast<size_t>(i)];
-                if (b.entity == entity || b.entity == target || b.moving || Marches(b.entity)) continue;
-                standing.push_back({b.x - b.radius, b.y - b.radius, b.x + b.radius, b.y + b.radius});
+        const int fx = Physics::TileOf(from.x);
+        const int fy = Physics::TileOf(from.y);
+        const int tx = Physics::TileOf(to.x);
+        const int ty_to = Physics::TileOf(to.y);
+        const int x0 = std::max(0, std::min(fx, tx) - kStandingReach);
+        const int y0 = std::max(0, std::min(fy, ty_to) - kStandingReach);
+        const int x1 = std::min(traffic->width - 1, std::max(fx, tx) + kStandingReach);
+        const int y1 = std::min(traffic->height - 1, std::max(fy, ty_to) + kStandingReach);
+        auto collect = [&](int bx0, int by0, int bx1, int by1) {
+            bx0 = std::max(0, bx0);
+            by0 = std::max(0, by0);
+            bx1 = std::min(traffic->width - 1, bx1);
+            by1 = std::min(traffic->height - 1, by1);
+            if (bx0 > bx1 || by0 > by1) return;
+            for (int ty = by0; ty <= by1; ++ty) {
+                const size_t row = static_cast<size_t>(ty) * traffic->width;
+                for (int32_t i = traffic->first[row + bx0]; i < traffic->first[row + bx1 + 1]; ++i) {
+                    const Body& b = traffic->bodies[static_cast<size_t>(i)];
+                    if (b.entity == entity || b.entity == target || b.moving || Marches(b.entity)) continue;
+                    standing.push_back({b.x - b.radius, b.y - b.radius, b.x + b.radius, b.y + b.radius});
+                }
             }
+        };
+        // On long cross-map routes (512x512 / 1024x1024), only sample standing
+        // crowds around the start and destination instead of scanning the whole map.
+        const int64_t area = static_cast<int64_t>(x1 - x0 + 1) * static_cast<int64_t>(y1 - y0 + 1);
+        if (area <= 2500) {
+            collect(x0, y0, x1, y1);
+        } else {
+            const int local = kStandingReach + 4;
+            collect(fx - local, fy - local, fx + local, fy + local);
+            collect(tx - local, ty_to - local, tx + local, ty_to + local);
         }
     }
     auto path = Pathfinding::AStar::FindRoute(grid, from, to, LayerOf(registry, grid, entity),
@@ -245,21 +269,45 @@ Components::Path RouteBeside(entt::registry& registry, const Physics::Grid& grid
     const Physics::Layer layer = LayerOf(registry, grid, entity);
     const Core::Fixed32 radius = RadiusOf(registry, entity);
     auto& walks = registry.ctx().emplace<SharedWalks>().walks;
-    for (const SharedWalk& s : walks) {
-        if (s.to.x != to.x || s.to.y != to.y || s.layer != layer || s.radius < radius) continue;
-        if (Core::FixedMath::Abs(s.from.x - from.x) > kShareReach ||
-            Core::FixedMath::Abs(s.from.y - from.y) > kShareReach) {
-            continue;
+    for (size_t i = walks.size(); i > 0; --i) {
+        const SharedWalk& s = walks[i - 1];
+        if (s.layer != layer || s.radius < radius) continue;
+        const bool same_goal = s.to.x == to.x && s.to.y == to.y;
+        if (same_goal) {
+            if (Core::FixedMath::Abs(s.from.x - from.x) > kShareReach ||
+                Core::FixedMath::Abs(s.from.y - from.y) > kShareReach) {
+                continue;
+            }
+            if (!Pathfinding::AStar::BodyClear(grid, from, s.path.waypoints.front(), layer, radius)) continue;
+            Components::Path path;
+            path.waypoints = s.path.waypoints;
+            path.goal = s.path.goal;
+            path.has_goal = s.path.has_goal;
+            return path;
         }
-        if (!Pathfinding::AStar::BodyClear(grid, from, s.path.waypoints.front(), layer, radius)) continue;
-        Components::Path path;
-        path.waypoints = s.path.waypoints;
-        path.goal = s.path.goal;
-        path.has_goal = s.path.has_goal;
-        return path;
+        // Formation/army spine sharing: units marching together to nearby
+        // formation slots share the interior waypoints and step to their own slot.
+        if (s.path.waypoints.size() >= 2 &&
+            Core::FixedMath::Abs(s.from.x - from.x) <= kFormationShareReach &&
+            Core::FixedMath::Abs(s.from.y - from.y) <= kFormationShareReach &&
+            Core::FixedMath::Abs(s.to.x - to.x) <= kFormationShareReach &&
+            Core::FixedMath::Abs(s.to.y - to.y) <= kFormationShareReach &&
+            grid.Passable(layer, Physics::TileOf(to.x), Physics::TileOf(to.y)) &&
+            Pathfinding::AStar::BodyClear(grid, from, s.path.waypoints.front(), layer, radius) &&
+            Pathfinding::AStar::BodyClear(grid, s.path.waypoints[s.path.waypoints.size() - 2], to, layer, radius)) {
+            Components::Path path;
+            path.waypoints = s.path.waypoints;
+            path.waypoints.back() = to;
+            path.goal = to;
+            path.has_goal = true;
+            return path;
+        }
     }
     Components::Path path = Route(registry, grid, entity, from, to);
-    if (!path.waypoints.empty()) walks.push_back({from, to, layer, radius, path});
+    if (!path.waypoints.empty()) {
+        if (walks.size() >= kMaxSharedWalks) walks.erase(walks.begin());
+        walks.push_back({from, to, layer, radius, path});
+    }
     return path;
 }
 

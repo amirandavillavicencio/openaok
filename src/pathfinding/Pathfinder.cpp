@@ -27,9 +27,22 @@ constexpr int kShortRoute = 16;
 constexpr int kShortBudget = 256;
 constexpr int kShortBudgetPerTile = 64;
 
-// The route search's open-list keys: index and h in 20 bits each, f above
-// them (Node's order in one integer); maps are far smaller than 2^20 tiles.
-constexpr uint64_t kKeyField = (1u << 20) - 1;
+// Masks for packing tile indices into 64-bit Dijkstra keys (32 bits index,
+// 32 bits distance), supporting maps well past 1024x1024.
+constexpr uint64_t kIndexMask = 0xFFFFFFFFull;
+// Above this tile count (256x256), shrink inactive cached grids and use 4
+// corner landmarks so 512x512 and 1024x1024 maps stay fast and light on RAM.
+constexpr size_t kHugeGridTiles = 256u * 256u;
+
+struct OpenKey {
+    uint64_t fh;
+    int32_t index;
+
+    bool operator>(const OpenKey& other) const {
+        if (fh != other.fh) return fh > other.fh;
+        return index > other.index;
+    }
+};
 
 struct Node {
     int32_t index;
@@ -146,9 +159,19 @@ const Regions& Labelled(const Physics::Grid& grid, Physics::Layer layer) {
     }
     const int w = grid.GetWidth();
     const int h = grid.GetHeight();
+    const size_t total = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (total > kHugeGridTiles) {
+        for (int i = 0; i < kGridsCached; ++i) {
+            if (i != slot && all[layer][i].label.size() > kHugeGridTiles) {
+                all[layer][i].serial = 0;
+                std::vector<int32_t>().swap(all[layer][i].label);
+                std::vector<int32_t>().swap(all[layer][i].size);
+            }
+        }
+    }
     regions.serial = grid.Serial();
     regions.revision = grid.WalkRevision(layer);
-    regions.label.assign(static_cast<size_t>(w) * h, -1);
+    regions.label.assign(total, -1);
     regions.size.clear();
     std::vector<int32_t> open;
     int32_t next = 0;
@@ -213,6 +236,7 @@ struct Landmarks {
     uint32_t revision = 0;          // the terrain revision last looked at
     int width = 0;
     int height = 0;
+    int count = kLandmarks;
     std::vector<uint8_t> passes;    // per tile, whether its terrain is the layer's
     std::vector<uint16_t> distance; // per tile, its distance from each landmark
 };
@@ -227,11 +251,12 @@ void Measure(const Physics::Grid& grid, Physics::Layer layer, Landmarks& lm) {
     const size_t n = static_cast<size_t>(w) * h;
     lm.width = w;
     lm.height = h;
+    lm.count = n > kHugeGridTiles ? 4 : kLandmarks;
     lm.passes.assign(n, 0);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) lm.passes[static_cast<size_t>(y) * w + x] = TerrainPasses(grid, layer, x, y) ? 1 : 0;
     }
-    lm.distance.assign(n * kLandmarks, kFar);
+    lm.distance.assign(n * static_cast<size_t>(lm.count), kFar);
     // The corners and the middles of the edges, each moved to the nearest
     // tile of the layer's terrain.
     const int points[kLandmarks][2] = {{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1},
@@ -243,7 +268,7 @@ void Measure(const Physics::Grid& grid, Physics::Layer layer, Landmarks& lm) {
     auto passes = [&](int x, int y) {
         return x >= 0 && y >= 0 && x < w && y < h && lm.passes[static_cast<size_t>(y) * w + x] != 0;
     };
-    for (int k = 0; k < kLandmarks; ++k) {
+    for (int k = 0; k < lm.count; ++k) {
         int sx = -1, sy = -1;
         for (int r = 0; r < std::max(w, h) && sx < 0; ++r) {
             for (int oy = -r; oy <= r && sx < 0; ++oy) {
@@ -262,13 +287,13 @@ void Measure(const Physics::Grid& grid, Physics::Layer layer, Landmarks& lm) {
         open.clear();
         const int32_t start = sy * w + sx;
         dist[static_cast<size_t>(start)] = 0;
-        open.push_back(static_cast<uint64_t>(start));
+        open.push_back(static_cast<uint64_t>(static_cast<uint32_t>(start)));
         while (!open.empty()) {
             std::pop_heap(open.begin(), open.end(), std::greater<uint64_t>());
             const uint64_t key = open.back();
             open.pop_back();
-            const auto at = static_cast<int32_t>(key & kKeyField);
-            const auto d = static_cast<int32_t>(key >> 20);
+            const auto at = static_cast<int32_t>(key & kIndexMask);
+            const auto d = static_cast<int32_t>(key >> 32);
             if (d != dist[static_cast<size_t>(at)]) continue;
             const int cx = at % w, cy = at / w;
             for (int i = 0; i < 8; ++i) {
@@ -279,13 +304,16 @@ void Measure(const Physics::Grid& grid, Physics::Layer layer, Landmarks& lm) {
                 const int32_t nd = d + (i < 4 ? kStraight : kDiagonal);
                 if (nd >= dist[static_cast<size_t>(next)]) continue;
                 dist[static_cast<size_t>(next)] = nd;
-                open.push_back((static_cast<uint64_t>(nd) << 20) | static_cast<uint64_t>(next));
+                open.push_back((static_cast<uint64_t>(static_cast<uint32_t>(nd)) << 32) |
+                               static_cast<uint64_t>(static_cast<uint32_t>(next)));
                 std::push_heap(open.begin(), open.end(), std::greater<uint64_t>());
             }
         }
+        const size_t stride = static_cast<size_t>(lm.count);
         for (size_t t = 0; t < n; ++t) {
             if (dist[t] != INT32_MAX) {
-                lm.distance[t * kLandmarks + k] = static_cast<uint16_t>(std::min<int32_t>(dist[t], kFarthest));
+                lm.distance[t * stride + static_cast<size_t>(k)] =
+                    static_cast<uint16_t>(std::min<int32_t>(dist[t], kFarthest));
             }
         }
     }
@@ -311,7 +339,17 @@ const Landmarks& LandmarksOf(const Physics::Grid& grid, Physics::Layer layer) {
     used[layer][slot] = clock;
     Landmarks& lm = all[layer][slot];
     const int w = grid.GetWidth();
+    const size_t total = static_cast<size_t>(w) * static_cast<size_t>(grid.GetHeight());
     if (lm.serial != grid.Serial() || lm.width != w || lm.height != grid.GetHeight()) {
+        if (total > kHugeGridTiles) {
+            for (int i = 0; i < kGridsCached; ++i) {
+                if (i != slot && all[layer][i].passes.size() > kHugeGridTiles) {
+                    all[layer][i].serial = 0;
+                    std::vector<uint8_t>().swap(all[layer][i].passes);
+                    std::vector<uint16_t>().swap(all[layer][i].distance);
+                }
+            }
+        }
         lm.serial = grid.Serial();
         lm.revision = grid.TerrainRevision();
         Measure(grid, layer, lm);
@@ -897,33 +935,36 @@ ECS::Components::Path AStar::FindRoute(const Physics::Grid& grid, Vector2D from,
         for (const int32_t tile : joined) sc.cells[tile].standing = big ? 0 : -sc.cells[tile].standing;
     }
 
-    // The open list: a node's f, h and index packed into one key, so that a
-    // single comparison orders nodes as Node does; its g is f less h.
-    static std::vector<uint64_t> open;
+    // The open list: f and h packed in 32 bits each, plus a full 32-bit tile
+    // index so maps up to and past 1024x1024 never hit a bit-width ceiling.
+    static std::vector<OpenKey> open;
     open.clear();
     auto push = [](int32_t g, int32_t heuristic, int32_t index) {
-        open.push_back((static_cast<uint64_t>(g + heuristic) << 40) | (static_cast<uint64_t>(heuristic) << 20) |
-                       static_cast<uint64_t>(index));
-        std::push_heap(open.begin(), open.end(), std::greater<uint64_t>());
+        const uint64_t fh = (static_cast<uint64_t>(static_cast<uint32_t>(g + heuristic)) << 32) |
+                            static_cast<uint64_t>(static_cast<uint32_t>(heuristic));
+        open.push_back({fh, index});
+        std::push_heap(open.begin(), open.end(), std::greater<OpenKey>());
     };
     // The estimate: the straight way's cost, or the landmarks' bound where
     // terrain stands in the way, whichever is more -- from the few landmarks
     // whose bound is best at the start.
     const Landmarks& landmarks = LandmarksOf(grid, layer);
-    const uint16_t* goal_from = &landmarks.distance[static_cast<size_t>(goal_index) * kLandmarks];
+    const int lm_count = landmarks.count;
+    const size_t lm_stride = static_cast<size_t>(lm_count);
+    const uint16_t* goal_from = &landmarks.distance[static_cast<size_t>(goal_index) * lm_stride];
     int chosen[kLandmarksUsed];
     int chosen_count = 0;
     {
-        const uint16_t* start_from = &landmarks.distance[static_cast<size_t>(start_index) * kLandmarks];
+        const uint16_t* start_from = &landmarks.distance[static_cast<size_t>(start_index) * lm_stride];
         int32_t bound[kLandmarks];
-        for (int k = 0; k < kLandmarks; ++k) {
+        for (int k = 0; k < lm_count; ++k) {
             bound[k] = start_from[k] == kFar || goal_from[k] == kFar
                            ? -1
                            : std::abs(static_cast<int32_t>(start_from[k]) - static_cast<int32_t>(goal_from[k]));
         }
-        for (; chosen_count < kLandmarksUsed; ++chosen_count) {
+        for (; chosen_count < kLandmarksUsed && chosen_count < lm_count; ++chosen_count) {
             int best = -1;
-            for (int k = 0; k < kLandmarks; ++k) {
+            for (int k = 0; k < lm_count; ++k) {
                 if (bound[k] >= 0 && (best < 0 || bound[k] > bound[best])) best = k;
             }
             if (best < 0) break;
@@ -933,7 +974,7 @@ ECS::Components::Path AStar::FindRoute(const Physics::Grid& grid, Vector2D from,
     }
     auto estimate = [&](int x, int y, int32_t index) {
         int32_t best = Heuristic(x, y, end_x, end_y);
-        const uint16_t* from_here = &landmarks.distance[static_cast<size_t>(index) * kLandmarks];
+        const uint16_t* from_here = &landmarks.distance[static_cast<size_t>(index) * lm_stride];
         for (int c = 0; c < chosen_count; ++c) {
             const int k = chosen[c];
             if (from_here[k] == kFar) continue;
@@ -948,20 +989,21 @@ ECS::Components::Path AStar::FindRoute(const Physics::Grid& grid, Vector2D from,
     static const int dy[8] = {-1,  1,  0,  0, -1, -1,  1,  1};
     // A short way is searched within a budget of its length: one blocked by
     // a crowd is walked as far as the search got, and planned again on the
-    // way.
+    // way. Giant maps (>240) scale the long-route expansion budget proportionally.
     const int span = std::max(std::abs(end_x - start_x), std::abs(end_y - start_y));
-    const int budget = span < kShortRoute ? kShortBudget + kShortBudgetPerTile * span : kMaxExpansions;
+    const int max_expansions = (w > 240 || h > 240) ? std::max(kMaxExpansions, std::max(w, h) * 80) : kMaxExpansions;
+    const int budget = span < kShortRoute ? kShortBudget + kShortBudgetPerTile * span : max_expansions;
     int expansions = 0;
     int32_t reached = -1;
     int32_t nearest = start_index;
     int32_t nearest_h = estimate(start_x, start_y, start_index);
     while (!open.empty()) {
-        std::pop_heap(open.begin(), open.end(), std::greater<uint64_t>());
-        const uint64_t key = open.back();
+        std::pop_heap(open.begin(), open.end(), std::greater<OpenKey>());
+        const OpenKey key = open.back();
         open.pop_back();
-        const auto index = static_cast<int32_t>(key & kKeyField);
-        const auto heuristic = static_cast<int32_t>((key >> 20) & kKeyField);
-        const int32_t g = static_cast<int32_t>(key >> 40) - heuristic;
+        const int32_t index = key.index;
+        const auto heuristic = static_cast<int32_t>(key.fh & kIndexMask);
+        const int32_t g = static_cast<int32_t>(key.fh >> 32) - heuristic;
         if (sc.cells[index].closed) continue;
         sc.cells[index].closed = 1;
         if (index == goal_index) {
@@ -1023,12 +1065,35 @@ ECS::Components::Path AStar::FindRoute(const Physics::Grid& grid, Vector2D from,
     }
 
     // Pulled straight: from each point kept, on to the furthest of the next
-    // in sight, one after another.
+    // in sight, one after another. On long routes (>32 points), gallop and
+    // binary-search so string-pulling stays O(log L) instead of O(L^2).
     std::vector<Vector2D> kept;
     size_t anchor = 0;
-    while (anchor + 1 < points.size()) {
+    const size_t n_pts = points.size();
+    while (anchor + 1 < n_pts) {
         size_t next = anchor + 1;
-        while (next + 1 < points.size() && walker.Clear(points[anchor], points[next + 1])) ++next;
+        if (n_pts - anchor <= 32) {
+            while (next + 1 < n_pts && walker.Clear(points[anchor], points[next + 1])) ++next;
+        } else {
+            size_t step = 1;
+            size_t lo = next;
+            size_t hi = next;
+            while (lo + step < n_pts && walker.Clear(points[anchor], points[lo + step])) {
+                lo += step;
+                step <<= 1;
+            }
+            hi = std::min(n_pts - 1, lo + step);
+            while (lo + 1 < hi) {
+                const size_t mid = lo + (hi - lo) / 2;
+                if (walker.Clear(points[anchor], points[mid])) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            if (hi > lo && walker.Clear(points[anchor], points[hi])) lo = hi;
+            next = lo;
+        }
         kept.push_back(points[next]);
         anchor = next;
     }
