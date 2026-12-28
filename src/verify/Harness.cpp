@@ -155,6 +155,8 @@ int Run(int ticks) {
     if (runs("converted")) ok &= CheckConversion();
     if (runs("modes")) ok &= CheckModes();
     if (runs("victoryboundaries")) ok &= CheckVictoryBoundaries();
+    if (runs("victoryintegrity")) ok &= CheckVictoryIntegrity();
+    if (runs("victoryendurance")) ok &= CheckVictoryEndurance();
     if (runs("cheats")) ok &= CheckCheats();
     if (runs("scenario")) ok &= CheckScenario();
     if (runs("waypoints")) ok &= CheckWaypoints();

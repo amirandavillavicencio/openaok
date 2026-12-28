@@ -16,6 +16,8 @@ class Simulation;
 
 namespace Verify {
 bool CheckVictoryBoundaries();
+bool CheckVictoryIntegrity();
+bool CheckVictoryEndurance();
 
 // A digest of the world's state -- every entity's place, hit points, owner and
 // identity, in entity order. Two worlds that should be the same, and are not,
