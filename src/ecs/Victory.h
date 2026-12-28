@@ -67,6 +67,7 @@ struct State {
 };
 
 void Setup(entt::registry& registry, const Core::GameSetup& setup);
+void Snapshot(const entt::registry& registry, const char* reason);
 
 // A scenario's goal (ScenarioWorld), after Setup.
 void SetGoal(entt::registry& registry, const Goal& goal);

@@ -837,6 +837,7 @@ bool Read(ECS::Simulation& sim, const std::vector<uint8_t>& in, std::string* err
         Fail(error, "the restored world is not the one saved");
         return false;
     }
+    ECS::Victory::Snapshot(sim.GetRegistry(), "save-restored");
     return true;
 }
 

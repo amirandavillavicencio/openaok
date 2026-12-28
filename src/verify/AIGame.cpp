@@ -22,6 +22,9 @@ bool Minute(ECS::Simulation& sim, ECS::Simulation* twin, int minute, Progress& p
         if (log == nullptr) continue;
         for (const auto& e : log->events) {
             if (e.tick != log->tick) continue;
+            if (e.kind == ECS::Events::Kind::Built) ++progress.built;
+            if (e.kind == ECS::Events::Kind::Died) ++progress.deaths;
+            if (e.kind == ECS::Events::Kind::Struck) ++progress.hits;
             // Soldiers trained: born, and not villagers.
             if (e.kind == ECS::Events::Kind::Born && e.player >= 1 && e.player < Core::kMaxPlayers &&
                 reg.valid(e.subject) && !reg.all_of<ECS::Components::Worker>(e.subject)) {

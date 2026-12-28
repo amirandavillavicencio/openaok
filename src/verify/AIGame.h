@@ -14,6 +14,9 @@ namespace Verify::AIGame {
 constexpr int kTicksPerMinute = 60 * 1000 / 16;
 
 struct Progress {
+    int built = 0;
+    int deaths = 0;
+    int hits = 0;
     int feudal_minute[Core::kMaxPlayers] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
     int peak_villagers[Core::kMaxPlayers] = {};
     int trained[Core::kMaxPlayers] = {};        // units born that are not villagers

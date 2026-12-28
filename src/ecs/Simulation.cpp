@@ -270,6 +270,7 @@ void Simulation::Init(const Core::GameSetup& game) {
     // The route search's landmarks, before the first tick.
     Pathfinding::Prepare(grid);
     std::cout << "[Simulation] World initialized." << std::endl;
+    Victory::Snapshot(registry, "world-ready");
 }
 
 void Simulation::Update(int32_t dt_ms) {
@@ -326,7 +327,6 @@ void Simulation::Update(int32_t dt_ms) {
     // A scenario's triggers, before the victory they can declare is looked at;
     // nothing in a random map game.
     { Core::Costs::Scope cost(Core::Costs::Part::Triggers); Triggers::Update(registry, grid, dt_ms); }
-    { Core::Costs::Scope cost(Core::Costs::Part::Victory); Victory::Update(registry, grid, dt_ms); }
 
     { Core::Costs::Scope cost(Core::Costs::Part::Vision); CalculateVision(); }
     // What each player stops seeing, it remembers as it was.
@@ -335,6 +335,9 @@ void Simulation::Update(int32_t dt_ms) {
     { Core::Costs::Scope cost(Core::Costs::Part::Other); Allegiance::Capture(registry, grid); }
     // Last, after everything else that tick.
     { Core::Costs::Scope cost(Core::Costs::Part::Other); Score::Update(registry); }
+    // Evaluate terminal score/exploration goals against this tick, including
+    // construction, spending, deaths and trigger effects, never the old sheet.
+    { Core::Costs::Scope cost(Core::Costs::Part::Victory); Victory::Update(registry, grid, dt_ms); }
     Core::Costs::EndTick();
 }
 

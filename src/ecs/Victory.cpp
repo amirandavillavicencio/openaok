@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <set>
 #include <vector>
+#include "nlohmann/json.hpp"
 
 #include "core/ConfigManager.h"
 #include "core/Rules.h"
@@ -85,6 +89,15 @@ Core::PlayerId OwnerOf(const entt::registry& registry, entt::entity e) {
     return owner != nullptr ? owner->player_id : Core::PLAYER_GAIA;
 }
 
+bool Eligible(const State& state, Core::PlayerId p) {
+    return p > 0 && p < Core::kMaxPlayers && state.setup.players[p].active && !state.outcome.Defeated(p);
+}
+
+bool Living(const entt::registry& registry, entt::entity e) {
+    const auto* health = registry.try_get<Components::Health>(e);
+    return health != nullptr && health->current_hp > 0 && !registry.all_of<Components::Dying>(e);
+}
+
 // Who still has something standing: a living unit or building, the exempt
 // ones aside -- a unit sheltering in a building or aboard a transport among
 // them, out of the world as it is.
@@ -93,7 +106,8 @@ uint16_t Standing(const entt::registry& registry) {
     auto all = registry.view<const Components::Identity, const Components::Owner>();
     for (auto e : all) {
         const Core::PlayerId p = all.get<const Components::Owner>(e).player_id;
-        if (p == Core::PLAYER_GAIA || ((alive >> p) & 1u)) continue;
+        if (p == Core::PLAYER_GAIA || p >= Core::kMaxPlayers || ((alive >> p) & 1u)) continue;
+        if (!Living(registry, e)) continue;
         const auto* aboard = registry.try_get<Components::Garrisoned>(e);
         if (aboard != nullptr) {
             if (!registry.valid(aboard->building) || !Combat::Alive(registry, aboard->building)) continue;
@@ -107,6 +121,48 @@ uint16_t Standing(const entt::registry& registry) {
     return alive;
 }
 
+// Diagnostic output is deliberately outside deterministic/save state. Every
+// decision is flushed to disk; a process failure does not lose its cause.
+void Audit(const entt::registry& registry, const State& state, const char* reason, Core::PlayerId candidate) {
+    try {
+        const auto* score = registry.ctx().find<Score::Table>();
+        nlohmann::json entry = {{"reason", reason}, {"candidate", candidate},
+            {"clock_ms", score ? score->clock_ms : 0}, {"seed", state.setup.seed},
+            {"map", state.setup.map_script}, {"size", state.setup.map_size},
+            {"population", state.setup.population_limit}, {"condition", static_cast<int>(state.setup.victory)},
+            {"regicide", state.setup.regicide}, {"death_match", state.setup.death_match},
+            {"over", state.outcome.over}, {"winners", state.outcome.winners},
+            {"defeated", state.outcome.defeated}, {"standing", Standing(registry)},
+            {"score_goal", state.goal.score}, {"time_goal", state.goal.time},
+            {"relic_holder", state.outcome.relic_holder}, {"relic_ms", state.outcome.relic_ms}};
+        int owned[Core::kMaxPlayers] = {}, live[Core::kMaxPlayers] = {};
+        auto entities = registry.view<const Components::Owner>();
+        for (auto e : entities) {
+            const auto p = entities.get<const Components::Owner>(e).player_id;
+            if (p >= Core::kMaxPlayers) continue;
+            ++owned[p];
+            if (Living(registry, e)) ++live[p];
+        }
+        entry["players"] = nlohmann::json::array();
+        for (Core::PlayerId p = 1; p < Core::kMaxPlayers; ++p) {
+            nlohmann::json sides = nlohmann::json::array();
+            for (Core::PlayerId q = 1; q < Core::kMaxPlayers; ++q) sides.push_back(OneSide(registry, p, q));
+            entry["players"].push_back({{"id", p}, {"active", state.setup.players[p].active},
+                {"computer", state.setup.players[p].computer}, {"team", state.setup.players[p].team},
+                {"king", HasKing(registry, p)}, {"owned_entities", owned[p]}, {"living_entities", live[p]},
+                {"score", Score::Of(registry, p) ? Score::Of(registry, p)->total : 0},
+                {"wonder_ms", state.outcome.wonder_ms[p]}, {"shares_victory", sides}});
+        }
+        const char* path = std::getenv("AOE_VICTORY_LOG");
+        std::ofstream log(path && *path ? path : "victory-audit.jsonl", std::ios::app);
+        log << entry.dump() << '\n';
+        log.flush();
+        if (!log) std::fprintf(stderr, "[Victory] Cannot persist audit log\n");
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "[Victory] Audit error: %s\n", error.what());
+    }
+}
+
 // The seats with a finished Wonder standing, a bit each.
 uint16_t WonderHolders(const entt::registry& registry, const State& state) {
     if (state.wonder_id < 0) return 0;
@@ -117,7 +173,7 @@ uint16_t WonderHolders(const entt::registry& registry, const State& state) {
         if (buildings.get<const Components::Building>(b).state != Components::BuildingState::Complete) continue;
         if (!Combat::Alive(registry, b)) continue;
         const Core::PlayerId p = OwnerOf(registry, b);
-        if (p != Core::PLAYER_GAIA && !state.outcome.Defeated(p)) holders |= static_cast<uint16_t>(1u << p);
+        if (Eligible(state, p)) holders |= static_cast<uint16_t>(1u << p);
     }
     return holders;
 }
@@ -148,41 +204,36 @@ Core::PlayerId CountWonders(const entt::registry& registry, State& state, int32_
 
 // The player whose side holds every relic on the map in its monasteries, or
 // none.
-// Count of relics across the map, cached in the registry context and
-// refreshed once per second so standard games with 200k+ map entities do not
-// scan every Identity component 60 times a second once a relic is garrisoned.
-struct RelicCache {
-    int total = -1;
-    int32_t refresh_ms = 0;
-};
-
-Core::PlayerId RelicHolder(entt::registry& registry, const State& state, int32_t dt_ms) {
+Core::PlayerId RelicHolder(entt::registry& registry, const State& state) {
     if (state.relic_id < 0) return 0;
-    int held = 0;
+    std::set<entt::entity> held;
+    std::vector<Core::PlayerId> holders;
     Core::PlayerId holder = 0;
     auto shrines = registry.view<const Components::RelicShrine>();
     for (auto s : shrines) {
         const auto& shrine = shrines.get<const Components::RelicShrine>(s);
         if (shrine.relics.empty()) continue;
         const Core::PlayerId p = OwnerOf(registry, s);
-        if (holder != 0 && !OneSide(registry, holder, p)) return 0;
+        if (!Eligible(state, p) || !Combat::Alive(registry, s)) continue;
+        for (auto other : holders) if (!OneSide(registry, other, p)) return 0;
+        holders.push_back(p);
         if (holder == 0) holder = p;
-        held += static_cast<int>(shrine.relics.size());
+        for (auto relic : shrine.relics) {
+            const auto* id = registry.try_get<Components::Identity>(relic);
+            if (id != nullptr && id->unit_id == state.relic_id &&
+                !registry.all_of<Components::Transform>(relic)) held.insert(relic);
+        }
     }
     // Counted only when some are held: with none, nobody holds them all.
-    if (held == 0) return 0;
-    RelicCache& cache = registry.ctx().emplace<RelicCache>();
-    cache.refresh_ms -= dt_ms;
-    if (cache.total < 0 || cache.refresh_ms <= 0 || held > cache.total) {
+    if (held.empty()) return 0;
+    // Authoritative count: cached totals must never authorize a terminal
+    // decision after creation, destruction, load, or scenario replacement.
         int total = 0;
         auto relics = registry.view<const Components::Identity>();
         for (auto e : relics) {
             if (relics.get<const Components::Identity>(e).unit_id == state.relic_id) ++total;
         }
-        cache.total = total;
-        cache.refresh_ms = 1000;
-    }
-    return held == cache.total ? holder : 0;
+    return static_cast<int>(held.size()) == total ? holder : 0;
 }
 
 // The players still in the game, in seat order.
@@ -227,18 +278,28 @@ Core::PlayerId Highest(const entt::registry& registry, const State& state) {
 // The relics `player`'s side holds: in its Monasteries and carried by its
 // Monks.
 int RelicsOfSide(const entt::registry& registry, Core::PlayerId player) {
-    int held = 0;
+    std::set<entt::entity> held;
+    const auto* state = registry.ctx().find<State>();
+    if (state == nullptr) return 0;
+    auto add = [&](entt::entity relic) {
+        const auto* id = registry.try_get<Components::Identity>(relic);
+        if (id && id->unit_id == state->relic_id && !registry.all_of<Components::Transform>(relic)) held.insert(relic);
+    };
     auto shrines = registry.view<const Components::RelicShrine, const Components::Owner>();
     for (auto e : shrines) {
-        if (OneSide(registry, player, shrines.get<const Components::Owner>(e).player_id)) {
-            held += static_cast<int>(shrines.get<const Components::RelicShrine>(e).relics.size());
+        const auto owner = shrines.get<const Components::Owner>(e).player_id;
+        if (Eligible(*state, owner) && OneSide(registry, player, owner) && Combat::Alive(registry, e)) {
+            for (auto relic : shrines.get<const Components::RelicShrine>(e).relics) add(relic);
         }
     }
     auto bearers = registry.view<const Components::RelicBearer, const Components::Owner>();
     for (auto e : bearers) {
-        if (OneSide(registry, player, bearers.get<const Components::Owner>(e).player_id)) ++held;
+        const auto owner = bearers.get<const Components::Owner>(e).player_id;
+        if (Eligible(*state, owner) && OneSide(registry, player, owner) && Living(registry, e)) {
+            add(bearers.get<const Components::RelicBearer>(e).relic);
+        }
     }
-    return held;
+    return static_cast<int>(held.size());
 }
 
 // A custom game: the first player still in, in seat order, whose side meets
@@ -295,6 +356,7 @@ bool CountRelics(const entt::registry& registry, Core::PlayerId holder, Core::Pl
 // Out of the game other than by resigning: the bit, the news, and the event
 // on the player's history.
 void Out(entt::registry& registry, State& state, Core::PlayerId player) {
+    Audit(registry, state, "eliminated", player);
     state.outcome.defeated |= static_cast<uint16_t>(1u << player);
     Events::Emit(registry, {.kind = Events::Kind::Defeated, .player = player});
     const auto* score = registry.ctx().find<Score::Table>();
@@ -302,6 +364,8 @@ void Out(entt::registry& registry, State& state, Core::PlayerId player) {
 }
 
 void Win(entt::registry& registry, State& state, Core::PlayerId side_of, const char* reason = "explicit-command") {
+    if (state.outcome.over || !Eligible(state, side_of)) return;
+    Audit(registry, state, reason, side_of);
     std::printf("[Victory] winner-side=%u reason=%s mode=%s condition=%d\n",
                 static_cast<unsigned>(side_of), reason,
                 state.setup.regicide ? "regicide" : state.setup.death_match ? "deathmatch" : "random-map",
@@ -317,12 +381,17 @@ void Win(entt::registry& registry, State& state, Core::PlayerId side_of, const c
             Out(registry, state, player);
         }
     }
+    Audit(registry, state, "outcome", side_of);
 }
 
 } // namespace
 
 void SetGoal(entt::registry& registry, const Goal& goal) {
     if (State* state = registry.ctx().find<State>()) state->goal = goal;
+}
+
+void Snapshot(const entt::registry& registry, const char* reason) {
+    if (const auto* state = registry.ctx().find<State>()) Audit(registry, *state, reason, 0);
 }
 
 void Setup(entt::registry& registry, const Core::GameSetup& setup) {
@@ -337,6 +406,7 @@ void Setup(entt::registry& registry, const Core::GameSetup& setup) {
     state.goal.time = setup.victory_time;
     state.goal.score = setup.victory_score;
     registry.ctx().insert_or_assign(state);
+    Audit(registry, state, "setup", 0);
 }
 
 bool HasKing(const entt::registry& registry, Core::PlayerId player) {
@@ -378,8 +448,7 @@ void Begun(entt::registry& registry, entt::entity site) {
 
 void Win(entt::registry& registry, Core::PlayerId player) {
     State* state = registry.ctx().find<State>();
-    if (state == nullptr || state->outcome.over || player == Core::PLAYER_GAIA ||
-        player >= Core::kMaxPlayers || state->outcome.Defeated(player)) {
+    if (state == nullptr || state->outcome.over || !Eligible(*state, player)) {
         return;
     }
     Win(registry, *state, player);
@@ -388,6 +457,9 @@ void Win(entt::registry& registry, Core::PlayerId player) {
 void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
     State* state = registry.ctx().find<State>();
     if (state == nullptr || state->outcome.over) return;
+    if (const auto* score = registry.ctx().find<Score::Table>(); score && score->clock_ms > 0 && score->clock_ms % 60000 == 0) {
+        Audit(registry, *state, "periodic", 0);
+    }
 
     // Regicide: a player without its King is out, and everything it has goes.
     if (state->setup.regicide) {
@@ -407,7 +479,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
             Win(registry, *state, wonder, "wonder-countdown");
             return;
         }
-        const Core::PlayerId relics = RelicHolder(registry, *state, dt_ms);
+        const Core::PlayerId relics = RelicHolder(registry, *state);
         if (CountRelics(registry, relics, state->outcome.relic_holder, state->outcome.relic_ms,
                         Core::VictoryYears(state->setup, false), dt_ms)) {
             Win(registry, *state, relics, "relic-countdown");
@@ -483,8 +555,8 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
 
 void Resign(entt::registry& registry, Physics::Grid& grid, Core::PlayerId player) {
     State* state = registry.ctx().find<State>();
-    if (state == nullptr || player == Core::PLAYER_GAIA || player >= Core::kMaxPlayers) return;
-    if (state->outcome.Defeated(player)) return;
+    if (state == nullptr || state->outcome.over || !Eligible(*state, player)) return;
+    Audit(registry, *state, "resign-command", player);
     state->outcome.defeated |= static_cast<uint16_t>(1u << player);
     Events::Emit(registry, {.kind = Events::Kind::Defeated, .player = player});
     // Its buildings come down and its units die.
@@ -494,6 +566,16 @@ void Resign(entt::registry& registry, Physics::Grid& grid, Core::PlayerId player
 void Declare(entt::registry& registry, uint16_t winners) {
     State* state = registry.ctx().find<State>();
     if (state == nullptr || state->outcome.over || winners == 0) return;
+    uint16_t eligible = 0;
+    for (Core::PlayerId p = 1; p < Core::kMaxPlayers; ++p) {
+        if (Eligible(*state, p)) eligible |= static_cast<uint16_t>(1u << p);
+    }
+    winners &= eligible;
+    if (winners == 0) {
+        Audit(registry, *state, "rejected-invalid-scenario-winners", 0);
+        return;
+    }
+    Audit(registry, *state, "scenario-declaration", 0);
     state->outcome.over = true;
     for (int p = 1; p < Core::kMaxPlayers; ++p) {
         if (!state->setup.players[p].active) continue;
@@ -510,6 +592,7 @@ void Declare(entt::registry& registry, uint16_t winners) {
             Out(registry, *state, player);
         }
     }
+    Audit(registry, *state, "scenario-outcome", 0);
 }
 
 const Outcome* Read(const entt::registry& registry) {
