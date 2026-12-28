@@ -74,4 +74,5 @@ cp "$HERE/README.md" "$OUT/README.md"
 cp "$REPO/LICENSE" "$REPO/THIRD_PARTY_NOTICES.md" "$OUT/"
 cp -r "$REPO/LICENSES" "$OUT/"
 echo "Put the CD's files here." > "$OUT/original_game_1999/PUT THE CD'S FILES HERE.txt"
+(cd "$OUT" && find . -type f ! -name SHA256SUMS.txt | LC_ALL=C sort | sed 's|^\./||' | xargs sha256sum > SHA256SUMS.txt)
 echo "$OUT"

@@ -107,12 +107,34 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(OpenAoK PRIVATE Freetype::Freetype)
 endif()
 
-# Windows: the sockets library, and the C and C++ runtimes linked in so the
-# executable needs only SDL2.dll beside it.
+# Windows: the sockets library, PE metadata/manifest, hardening flags, and the
+# C and C++ runtimes linked in so the executable needs only SDL2.dll beside it.
 if(WIN32)
     target_link_libraries(OpenAoK PRIVATE ws2_32)
     if(MINGW)
-        target_link_options(OpenAoK PRIVATE -static-libgcc -static-libstdc++ -static)
+        set(OPENAOK_RES "${CMAKE_CURRENT_BINARY_DIR}/OpenAoK.res")
+        add_custom_command(
+            OUTPUT "${OPENAOK_RES}"
+            COMMAND "${CMAKE_RC_COMPILER}"
+                -I "${CMAKE_CURRENT_SOURCE_DIR}/windows"
+                -O coff
+                -i "${CMAKE_CURRENT_SOURCE_DIR}/windows/OpenAoK.rc"
+                -o "${OPENAOK_RES}"
+            DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/windows/OpenAoK.rc"
+                "${CMAKE_CURRENT_SOURCE_DIR}/windows/OpenAoK.manifest"
+            COMMENT "Compiling Windows PE metadata and manifest for OpenAoK.exe")
+        target_sources(OpenAoK PRIVATE "${OPENAOK_RES}")
+        target_compile_options(OpenAoK PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-fstack-protector-strong>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.>)
+        target_link_libraries(OpenAoK PRIVATE ssp)
+        target_link_options(OpenAoK PRIVATE
+            -static-libgcc -static-libstdc++ -static
+            -fstack-protector-strong
+            -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va -Wl,--tsaware
+            -Wl,--no-insert-timestamp
+            $<$<CONFIG:Release>:-Wl,-s>)
     endif()
 endif()
 

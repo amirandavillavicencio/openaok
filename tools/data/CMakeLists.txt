@@ -16,7 +16,31 @@ add_subdirectory(${GENIEUTILS_DIR} genieutils)
 
 add_executable(dump_dat dump_dat.cpp)
 target_include_directories(dump_dat PRIVATE ${GENIEUTILS_DIR}/include)
-if(MINGW)
-    target_link_options(dump_dat PRIVATE -static-libgcc -static-libstdc++ -static)
-endif()
 target_link_libraries(dump_dat PRIVATE genieutils)
+if(MINGW)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/dump_dat.rc")
+        set(DUMPDAT_RES "${CMAKE_CURRENT_BINARY_DIR}/dump_dat.res")
+        add_custom_command(
+            OUTPUT "${DUMPDAT_RES}"
+            COMMAND "${CMAKE_RC_COMPILER}"
+                -I "${CMAKE_CURRENT_SOURCE_DIR}/../../windows"
+                -O coff
+                -i "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/dump_dat.rc"
+                -o "${DUMPDAT_RES}"
+            DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/dump_dat.rc"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/OpenAoK.manifest"
+            COMMENT "Compiling Windows PE metadata and manifest for dump_dat.exe")
+        target_sources(dump_dat PRIVATE "${DUMPDAT_RES}")
+    endif()
+    target_compile_options(dump_dat PRIVATE
+        $<$<COMPILE_LANGUAGE:C,CXX>:-fstack-protector-strong>
+        $<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/../..=.>)
+    target_link_libraries(dump_dat PRIVATE ssp)
+    target_link_options(dump_dat PRIVATE
+        -static-libgcc -static-libstdc++ -static
+        -fstack-protector-strong
+        -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va -Wl,--tsaware
+        -Wl,--no-insert-timestamp
+        $<$<CONFIG:Release>:-Wl,-s>)
+endif()
