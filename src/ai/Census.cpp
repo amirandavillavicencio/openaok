@@ -101,6 +101,9 @@ Census Take(const entt::registry& registry, Core::PlayerId player) {
         if (site.complete && rules != nullptr && rules->cls == kFarmClass) farms.push_back(b);
     }
 
+    std::sort(farms.begin(), farms.end());
+    std::vector<uint8_t> farm_worked(farms.size(), 0);
+
     // Villagers and soldiers, out in the world.
     auto units = registry.view<const ECS::Components::Identity, const ECS::Components::Owner,
                                const ECS::Components::Transform>();
@@ -132,11 +135,10 @@ Census Take(const entt::registry& registry, Core::PlayerId player) {
                 }
                 break;
             }
-            for (size_t f = 0; f < farms.size(); ++f) {
-                if (worker->target_resource == farms[f]) {
-                    farms[f] = farms.back();
-                    farms.pop_back();
-                    break;
+            if (worker->target_resource != entt::null && !farms.empty()) {
+                auto it = std::lower_bound(farms.begin(), farms.end(), worker->target_resource);
+                if (it != farms.end() && *it == worker->target_resource) {
+                    farm_worked[static_cast<size_t>(it - farms.begin())] = 1;
                 }
             }
             continue;
@@ -171,7 +173,9 @@ Census Take(const entt::registry& registry, Core::PlayerId player) {
             census.scout = u;
         }
     }
-    census.idle_farms = static_cast<int>(farms.size());
+    int idle_farms = 0;
+    for (uint8_t w : farm_worked) idle_farms += w == 0 ? 1 : 0;
+    census.idle_farms = idle_farms;
     // The scout scouts; it is not part of the army.
     if (census.scout != entt::null) {
         std::erase(census.military, census.scout);

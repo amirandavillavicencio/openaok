@@ -158,6 +158,31 @@ void Survey(const Turn& turn, Sources& out) {
         if (any) drops.push_back(d);
     }
     if (drops.empty()) return;
+    // Bounding box of drop sites per resource type for O(1) far-resource reject.
+    struct Box {
+        bool any = false;
+        Core::Fixed32 min_x, min_y, max_x, max_y;
+    };
+    Box drop_box[4];
+    for (const Drop& d : drops) {
+        for (int r = 0; r < 4; ++r) {
+            if (!d.takes[r]) continue;
+            if (!drop_box[r].any) {
+                drop_box[r] = {true, d.ground.min_x, d.ground.min_y, d.ground.max_x, d.ground.max_y};
+            } else {
+                drop_box[r].min_x = std::min(drop_box[r].min_x, d.ground.min_x);
+                drop_box[r].min_y = std::min(drop_box[r].min_y, d.ground.min_y);
+                drop_box[r].max_x = std::max(drop_box[r].max_x, d.ground.max_x);
+                drop_box[r].max_y = std::max(drop_box[r].max_y, d.ground.max_y);
+            }
+        }
+    }
+    const int max_limit[4] = {
+        std::max(MaxDrop(turn, Core::ResourceType::Food, false), MaxDrop(turn, Core::ResourceType::Food, true)),
+        MaxDrop(turn, Core::ResourceType::Wood, false),
+        MaxDrop(turn, Core::ResourceType::Gold, false),
+        MaxDrop(turn, Core::ResourceType::Stone, false),
+    };
     // Farms with a farmer already.
     std::vector<entt::entity> worked;
     for (entt::entity v : c.villagers) {
@@ -174,13 +199,21 @@ void Survey(const Turn& turn, Sources& out) {
         const auto& res = stock.get<const ECS::Components::Resource>(e);
         if (res.current_amount <= 0) continue;
         const int r = static_cast<int>(res.type);
-        if (r < 0 || r >= 4) continue;
+        if (r < 0 || r >= 4 || !drop_box[r].any) continue;
+        const Vector2D& pos = stock.get<const ECS::Components::Transform>(e).position;
+        if (max_limit[r] >= 0) {
+            const Core::Fixed32 lim(max_limit[r]);
+            if (pos.x < drop_box[r].min_x - lim || pos.x > drop_box[r].max_x + lim ||
+                pos.y < drop_box[r].min_y - lim || pos.y > drop_box[r].max_y + lim) {
+                continue;
+            }
+        }
         const R::UnitRules* rules = R::Unit(stock.get<const ECS::Components::Identity>(e).unit_id);
         const int cls = rules != nullptr ? rules->cls : -1;
         if (cls == kFishClass || cls == kShoreFishClass) continue;
         Source s;
         s.entity = e;
-        s.at = stock.get<const ECS::Components::Transform>(e).position;
+        s.at = pos;
         const bool building = registry.all_of<ECS::Components::Building>(e);
         // What the player has not explored it does not know of; its own
         // farms it does.
@@ -242,6 +275,21 @@ void Survey(const Turn& turn, Sources& out) {
         if (limit >= 0 && drop > Core::Fixed32(limit)) continue;
         s.drop = drop;
         out.of[r].push_back(s);
+    }
+    // On giant maps (512x512 / 1024x1024), keep the 512 closest sources per
+    // resource type so per-villager Best() never scans 100k+ trees.
+    constexpr size_t kMaxSourcesPerType = 512;
+    for (int r = 0; r < 4; ++r) {
+        auto& list = out.of[r];
+        if (list.size() <= kMaxSourcesPerType) continue;
+        auto cmp = [](const Source& a, const Source& b) {
+            const Core::Fixed32 ca = a.drop * Core::Fixed32(3) + a.bias;
+            const Core::Fixed32 cb = b.drop * Core::Fixed32(3) + b.bias;
+            return ca != cb ? ca < cb : a.entity < b.entity;
+        };
+        std::nth_element(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(kMaxSourcesPerType),
+                         list.end(), cmp);
+        list.resize(kMaxSourcesPerType);
     }
 }
 
@@ -534,7 +582,8 @@ void AssignIdle(Turn& turn, Sources& sources, std::array<int, 4>& working, const
 // dropped its load across.
 void Rebalance(Turn& turn, Sources& sources, std::array<int, 4>& working, const std::array<int, 4>& wanted) {
     const entt::registry& registry = *turn.registry;
-    for (int move = 0; move < kRetasksPerPass; ++move) {
+    const int retasks = (turn.setup != nullptr && turn.setup->population_limit > 200) ? 12 : kRetasksPerPass;
+    for (int move = 0; move < retasks; ++move) {
         int over = -1, under = -1, most = 0, least = 0;
         for (int r = 0; r < 4; ++r) {
             const int d = working[static_cast<size_t>(r)] - wanted[static_cast<size_t>(r)];
@@ -699,7 +748,14 @@ bool Build(Turn& turn, int slot, bool forward) {
     // What stands once it is placed: a Town Center's button unit is placed as
     // the Town Center, which is what the census and the counts know it by.
     const int placed = ECS::Buildings::PlacedUnit(slot);
-    if (Pending(*turn.census, placed, rules->cls == kFarmClass ? 2 : 1)) return false;
+    int max_pending = rules->cls == kFarmClass ? 2 : 1;
+    if (turn.setup != nullptr && turn.setup->population_limit > 200) {
+        const int house = Catalog::House(*turn.registry, turn.player);
+        if (slot == house) max_pending = 6;
+        else if (rules->cls == kFarmClass) max_pending = 4;
+        else max_pending = 3;
+    }
+    if (Pending(*turn.census, placed, max_pending)) return false;
     int x = 0, y = 0;
     if (!Placement::Site(turn, slot, forward, x, y)) return false;
     const entt::entity worker = PickWorker(turn, {Core::Fixed32(x), Core::Fixed32(y)}, forward);
@@ -733,6 +789,9 @@ void Run(Turn& turn) {
     int allowed = (villagers * Sn(turn, Lang::SN::PercentCivilianBuilders) + 99) / 100;
     const int cap = Sn(turn, Lang::SN::CapCivilianBuilders);
     if (cap >= 0) allowed = std::min(allowed, cap);
+    if (turn.setup != nullptr && turn.setup->population_limit > 200) {
+        allowed = std::max(allowed, std::clamp(villagers / 5, 4, 24));
+    }
     Staff(turn, allowed);
 
     // Forward builders at work are among the builders already.

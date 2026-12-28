@@ -13,6 +13,7 @@
 #include "ecs/Garrisons.h"
 #include "ecs/Monks.h"
 #include "ecs/Navigation.h"
+#include "ecs/Nearby.h"
 #include "ecs/Players.h"
 #include "ecs/Relics.h"
 #include "ecs/Victory.h"
@@ -465,6 +466,25 @@ std::vector<Prospect> Weigh(const Turn& turn, const Group& group, bool sea, Core
     std::vector<uint8_t> rated(rates.size(), 0);
 
     const Core::Fixed32 zero{};
+    // Bucket defenders spatially so large Total War armies do not pay
+    // O(prospects * defenders) when evaluating targets.
+    Core::Fixed32 max_def_range{};
+    static std::vector<entt::entity> defender_ids;
+    defender_ids.clear();
+    defender_ids.reserve(defenders.size());
+    for (size_t i = 0; i < defenders.size(); ++i) {
+        if (defenders[i].range > max_def_range) max_def_range = defenders[i].range;
+        defender_ids.push_back(static_cast<entt::entity>(static_cast<uint32_t>(i)));
+    }
+    static ECS::Nearby::Buckets def_buckets;
+    ECS::Nearby::BuildFrom(def_buckets, defender_ids,
+                           [&](entt::entity idx) -> Vector2D {
+                               const auto& b = defenders[static_cast<size_t>(entt::to_integral(idx))].box;
+                               return {(b.min_x + b.max_x) / Core::Fixed32(2),
+                                       (b.min_y + b.max_y) / Core::Fixed32(2)};
+                           },
+                           grid.GetWidth(), grid.GetHeight());
+    const Core::Fixed32 def_reach = max_def_range + Core::Fixed32(6);
     std::vector<int> near(striking.size(), 0);
     std::vector<int> near_monks(converting.size(), 0);
     std::vector<int> met;
@@ -475,18 +495,19 @@ std::vector<Prospect> Weigh(const Turn& turn, const Group& group, bool sea, Core
         met.clear();
         std::fill(near_monks.begin(), near_monks.end(), 0);
         bool any = false;
-        for (const Defender& d : defenders) {
+        ECS::Nearby::ForEachNear(def_buckets, at, def_reach, [&](entt::entity idx) {
+            const Defender& d = defenders[static_cast<size_t>(entt::to_integral(idx))];
             const Core::Fixed32 dx = std::max(zero, std::max(d.box.min_x - at.x, at.x - d.box.max_x));
             const Core::Fixed32 dy = std::max(zero, std::max(d.box.min_y - at.y, at.y - d.box.max_y));
-            if (dx > d.range || dy > d.range) continue;
-            if (dx * dx + dy * dy > d.range * d.range) continue;
+            if (dx > d.range || dy > d.range) return;
+            if (dx * dx + dy * dy > d.range * d.range) return;
             any = true;
             if (d.striker >= 0) {
                 if (near[static_cast<size_t>(d.striker)]++ == 0) met.push_back(d.striker);
             } else if (d.converter >= 0) {
                 ++near_monks[static_cast<size_t>(d.converter)];
             }
-        }
+        });
         if (!any) {
             p.defence = kNever;
             return;
@@ -701,10 +722,18 @@ bool Out(const Group& g) { return g.task != kIdle || g.stage != kMarching; }
 std::vector<entt::entity> Defenders(const Turn& turn) {
     std::vector<entt::entity> out;
     const Census& c = *turn.census;
+    std::vector<entt::entity> boats(c.boats.begin(), c.boats.end());
+    std::sort(boats.begin(), boats.end());
+    std::vector<entt::entity> away;
+    for (const auto* groups : {&turn.brain->attack_groups, &turn.brain->boat_groups}) {
+        for (const Group& g : *groups) {
+            if (Out(g)) away.insert(away.end(), g.units.begin(), g.units.end());
+        }
+    }
+    std::sort(away.begin(), away.end());
     for (entt::entity e : c.military) {
-        if (Contains(c.boats, e)) continue;
-        const Group* g = GroupOf(turn, e);
-        if (g != nullptr && Out(*g)) continue;
+        if (std::binary_search(boats.begin(), boats.end(), e)) continue;
+        if (std::binary_search(away.begin(), away.end(), e)) continue;
         out.push_back(e);
     }
     return out;
@@ -716,8 +745,16 @@ std::vector<entt::entity> Free(const Turn& turn, bool sea) {
     std::vector<entt::entity> out;
     const Census& c = *turn.census;
     const bool easy = turn.setup != nullptr && turn.setup->difficulty >= kEasy;
+    std::vector<entt::entity> boats(c.boats.begin(), c.boats.end());
+    std::sort(boats.begin(), boats.end());
+    std::vector<entt::entity> grouped;
+    for (const auto* groups : {&turn.brain->attack_groups, &turn.brain->boat_groups}) {
+        for (const Group& g : *groups) grouped.insert(grouped.end(), g.units.begin(), g.units.end());
+    }
+    std::sort(grouped.begin(), grouped.end());
     for (entt::entity e : c.military) {
-        if (Contains(c.boats, e) != sea || GroupOf(turn, e) != nullptr) continue;
+        if (std::binary_search(boats.begin(), boats.end(), e) != sea) continue;
+        if (std::binary_search(grouped.begin(), grouped.end(), e)) continue;
         if (!turn.registry->all_of<ECS::Components::Transform>(e)) continue;
         if (easy && turn.registry->all_of<ECS::Components::Monk>(e)) continue;
         out.push_back(e);
@@ -725,13 +762,14 @@ std::vector<entt::entity> Free(const Turn& turn, bool sea) {
     return out;
 }
 
-// Of `free` (the first kClusterCandidates of them), the one with the most
+// Of `free` (the first candidates of them), the one with the most
 // others within sn-group-form-distance on its own ground, and those others:
 // up to `most` of them, taken out of `free`.
 std::vector<entt::entity> Cluster(const Turn& turn, std::vector<entt::entity>& free, size_t most) {
     const entt::registry& registry = *turn.registry;
     const Core::Fixed32 reach(std::max(0, Sn(turn, Lang::SN::GroupFormDistance)));
-    const size_t n = std::min(free.size(), kClusterCandidates);
+    const size_t cap = (turn.setup != nullptr && turn.setup->population_limit > 200) ? 256u : kClusterCandidates;
+    const size_t n = std::min(free.size(), cap);
     std::vector<int> region(n);
     for (size_t i = 0; i < n; ++i) region[i] = ECS::Navigation::RegionOf(registry, *turn.grid, free[i]);
     auto near = [&](size_t a, size_t b) {
@@ -753,7 +791,9 @@ std::vector<entt::entity> Cluster(const Turn& turn, std::vector<entt::entity>& f
     for (size_t j = 0; j < n && out.size() < most; ++j) {
         if (j != best && near(best, j)) out.push_back(free[j]);
     }
-    std::erase_if(free, [&](entt::entity e) { return Contains(out, e); });
+    std::vector<entt::entity> sorted_out = out;
+    std::sort(sorted_out.begin(), sorted_out.end());
+    std::erase_if(free, [&](entt::entity e) { return std::binary_search(sorted_out.begin(), sorted_out.end(), e); });
     return out;
 }
 
@@ -817,7 +857,19 @@ void Setup(Turn& turn, bool sea) {
         const int left = soldiers - explore * least_explore;
         least = std::max(1, Sn(turn, Lang::SN::MinimumAttackGroupSize));
         most = Sn(turn, Lang::SN::MaximumAttackGroupSize);
-        wanted = left > 0 ? std::min((left + least - 1) / least, std::max(0, Sn(turn, Lang::SN::NumberAttackGroups))) : 0;
+        int max_groups = std::max(0, Sn(turn, Lang::SN::NumberAttackGroups));
+        // On Total War population caps (>200), scale legion size and concurrent
+        // armies so thousands of soldiers march in coordinated armies.
+        if (turn.setup != nullptr && turn.setup->population_limit > 200 && max_groups > 0) {
+            const int pop_limit = turn.setup->population_limit;
+            const int tw_groups = std::clamp(pop_limit / 250, 4, 16);
+            const int tw_most = std::clamp(pop_limit / 20, 40, 200);
+            const int tw_least = std::min(tw_most, std::max(least, std::min(left / 2, 40)));
+            max_groups = std::max(max_groups, tw_groups);
+            most = std::max(most, tw_most);
+            least = std::max(1, tw_least);
+        }
+        wanted = left > 0 ? std::min((left + least - 1) / least, max_groups) : 0;
     }
     int routine = 0;
     for (const Group& g : groups) routine += g.now ? 0 : 1;

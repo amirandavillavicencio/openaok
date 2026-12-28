@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "ai/Catalog.h"
 #include "ai/Economy.h"
 #include "ai/Facts.h"
 #include "ai/Military.h"
@@ -11,14 +12,17 @@
 #include "ai/Things.h"
 #include "core/FixedMath.h"
 #include "core/Rules.h"
+#include "ecs/Buildings.h"
 #include "ecs/Events.h"
 #include "ecs/Players.h"
 #include "ecs/Population.h"
+#include "ecs/Production.h"
 #include "ecs/Techs.h"
 #include "ecs/components/Building.h"
 #include "ecs/components/Health.h"
 #include "ecs/components/Identity.h"
 #include "ecs/components/Owner.h"
+#include "ecs/components/ProductionQueue.h"
 #include "ecs/components/Transform.h"
 #include "ecs/components/Worker.h"
 
@@ -186,11 +190,129 @@ void Resign(Turn& turn) {
     Prune(*turn.registry, *turn.census);
 }
 
+// Large-scale macro management for Total War population limits (>200).
+// Preserves original AI rules untouched for classic limits (<=200), while
+// scaling town footprint, housing, multi-TC villager boom, production
+// infrastructure and parallel batch recruitment for 2000-10000 unit battles.
+void ScaleTotalWar(Turn& turn) {
+    if (turn.setup == nullptr || turn.setup->population_limit <= 200) return;
+    entt::registry& registry = *turn.registry;
+    Census& c = *turn.census;
+    if (c.town_center == entt::null) return;
+    const int pop_limit = turn.setup->population_limit;
+
+    // 1. Expand town size dynamically as the city grows so Placement::Site
+    // never runs out of space on 512x512 and 1024x1024 maps.
+    const int map_cap = std::max(32, std::min(96, turn.grid->GetWidth() / 3));
+    const int desired_town = std::clamp(28 + static_cast<int>(c.buildings.size()) / 2, 28, map_cap);
+    int& max_town = turn.mind->sn[static_cast<size_t>(Lang::SN::MaximumTownSize)];
+    if (max_town < desired_town) max_town = desired_town;
+
+    // 2. Proactive housing buffer: build up to 3 Houses per pass when room runs low.
+    const int house_id = Catalog::House(registry, turn.player);
+    const int headroom_buffer = std::clamp(pop_limit / 20, 20, 120);
+    if (house_id >= 0 && c.capacity < pop_limit && c.capacity - c.population < headroom_buffer) {
+        for (int i = 0; i < 3; ++i) {
+            if (!Build(turn, house_id, false)) break;
+        }
+    }
+
+    // 3. Large-scale villager boom & multiple Town Centers (Castle/Imperial).
+    const int villager_id = Catalog::Villager(registry, turn.player);
+    const R::UnitRules* vill_rules = villager_id >= 0 ? ECS::Players::UnitOf(registry, turn.player, villager_id) : nullptr;
+    const int target_villagers = std::clamp(pop_limit / 5, 80, 350);
+    if (vill_rules != nullptr) {
+        if (c.age >= 2) {
+            const int target_tcs = std::clamp(pop_limit / 400, 3, 10);
+            if (c.Count(vill_rules->train_loc, false) < target_tcs) {
+                // Find the buildable Town Center button unit whose placed unit matches train_loc.
+                const ECS::Players::Player* seat = ECS::Players::Find(registry, turn.player);
+                if (seat != nullptr) {
+                    for (int u = 0; u < static_cast<int>(seat->units.size()); ++u) {
+                        if (Catalog::Buildable(registry, turn.player, u) &&
+                            ECS::Buildings::PlacedUnit(u) == vill_rules->train_loc) {
+                            Build(turn, u, false);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (static_cast<int>(c.villagers.size()) < target_villagers) {
+            std::vector<entt::entity> tcs;
+            for (const Census::Site& s : c.buildings) {
+                if (!s.complete || s.unit_id != vill_rules->train_loc) continue;
+                const auto* q = registry.try_get<ECS::Components::ProductionQueue>(s.entity);
+                if (q == nullptr || q->count < 3) tcs.push_back(s.entity);
+            }
+            if (!tcs.empty()) {
+                const entt::entity first = tcs.front();
+                tcs.erase(tcs.begin());
+                const int batch = std::min<int>(static_cast<int>(tcs.size() + 1) * 2,
+                                                std::max(1, target_villagers - static_cast<int>(c.villagers.size())));
+                const int queued = ECS::Production::EnqueueBatch(registry, first, tcs, villager_id, turn.player,
+                                                                 std::min(batch, 10), true);
+                if (queued > 0) Refresh(turn);
+            }
+        }
+    }
+
+    // 4. Scale farms to feed hundreds of villagers & armies.
+    const int farm_id = Catalog::Farm(registry, turn.player);
+    if (farm_id >= 0 && c.idle_farms == 0 && c.stock[static_cast<int>(Core::ResourceType::Wood)] >= 180) {
+        const int max_farms = std::max(16, target_villagers / 2);
+        if (c.Count(farm_id, false) < max_farms) {
+            for (int i = 0; i < 2; ++i) {
+                if (!Build(turn, farm_id, false)) break;
+            }
+        }
+    }
+
+    // 5. Scale military production infrastructure & parallel batch recruitment
+    // across all Barracks, Archery Ranges, Stables, Siege Workshops and Castles.
+    if (c.age < 1 || static_cast<int>(c.villagers.size()) < 20) return;
+    const std::vector<int> mil_buildings = Catalog::MilitaryBuildings(registry, turn.player);
+    const int target_each = std::clamp(pop_limit / 200, 3, 18);
+    int built_this_pass = 0;
+    for (int b_slot : mil_buildings) {
+        if (built_this_pass >= 2) break;
+        const int placed = ECS::Buildings::PlacedUnit(b_slot);
+        if (c.Count(placed, false) >= target_each) continue;
+        // Reserve modest food/wood so villager boom is never starved.
+        if (c.stock[static_cast<int>(Core::ResourceType::Wood)] < 260) continue;
+        if (Build(turn, b_slot, false)) ++built_this_pass;
+    }
+
+    // Parallel mass training across every ready military building type.
+    if (c.population >= c.capacity) return;
+    std::vector<int> seen_types;
+    for (const Census::Site& s : c.buildings) {
+        if (!s.complete) continue;
+        if (std::find(seen_types.begin(), seen_types.end(), s.unit_id) != seen_types.end()) continue;
+        seen_types.push_back(s.unit_id);
+        const int unit_id = Catalog::BestUnitAt(registry, turn.player, s.unit_id, true);
+        if (unit_id < 0) continue;
+        std::vector<entt::entity> ready;
+        for (const Census::Site& other : c.buildings) {
+            if (!other.complete || other.unit_id != s.unit_id) continue;
+            const auto* q = registry.try_get<ECS::Components::ProductionQueue>(other.entity);
+            if (q == nullptr || q->count < 8) ready.push_back(other.entity);
+        }
+        if (ready.empty()) continue;
+        const entt::entity first = ready.front();
+        ready.erase(ready.begin());
+        const int batch = std::clamp(static_cast<int>(ready.size() + 1) * 2, 1, 20);
+        const int queued = ECS::Production::EnqueueBatch(registry, first, ready, unit_id, turn.player, batch, true);
+        if (queued > 0) Refresh(turn);
+    }
+}
+
 void Run(Turn& turn) {
     // The rules' own orders this pass may have taken things out.
     Prune(*turn.registry, *turn.census);
     News(turn);
     Economy::Run(turn);
+    ScaleTotalWar(turn);
     Scouting::Claim(turn);
     Relics::Run(turn);
     Military::Run(turn);
