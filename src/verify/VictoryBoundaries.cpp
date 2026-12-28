@@ -57,11 +57,13 @@ bool CheckVictoryBoundaries() {
             for (int gold : {999, 1000, 1001, 20000}) {
                 ECS::Players::AddStock(*player, Core::ResourceType::Gold,
                     gold - ECS::Players::Stock(*player, Core::ResourceType::Gold));
+                ECS::Score::Update(reg);
                 ECS::Victory::Update(reg, grid, 1000);
                 if (!check(!ECS::Victory::Read(reg)->over, "gold stock ended game")) return false;
             }
             if (!check(ECS::Cheats::Recognise("robin hood") == ECS::Cheats::kGold &&
                        ECS::Cheats::Apply(reg, grid, 1, ECS::Cheats::kGold), "gold cheat not applied")) return false;
+            ECS::Score::Update(reg);
             ECS::Victory::Update(reg, grid, 1000);
             if (!check(!ECS::Victory::Read(reg)->over, "gold cheat ended game")) return false;
             if (setup.regicide) {
