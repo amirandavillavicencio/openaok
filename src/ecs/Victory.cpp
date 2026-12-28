@@ -130,11 +130,43 @@ void Audit(const entt::registry& registry, const State& state, const char* reaso
             {"clock_ms", score ? score->clock_ms : 0}, {"seed", state.setup.seed},
             {"map", state.setup.map_script}, {"size", state.setup.map_size},
             {"population", state.setup.population_limit}, {"condition", static_cast<int>(state.setup.victory)},
+            {"infinite_resources", state.setup.infinite_resources}, {"fast_economy", state.setup.fast_economy},
+            {"all_techs", state.setup.all_techs}, {"starting_age", state.setup.starting_age},
+            {"lock_teams", state.setup.lock_teams}, {"cheats", state.setup.cheats},
+            {"wonder_years", Core::VictoryYears(state.setup, true)}, {"relic_years", Core::VictoryYears(state.setup, false)},
             {"regicide", state.setup.regicide}, {"death_match", state.setup.death_match},
             {"over", state.outcome.over}, {"winners", state.outcome.winners},
             {"defeated", state.outcome.defeated}, {"standing", Standing(registry)},
             {"score_goal", state.goal.score}, {"time_goal", state.goal.time},
             {"relic_holder", state.outcome.relic_holder}, {"relic_ms", state.outcome.relic_ms}};
+        entry["condition_entities"] = nlohmann::json::array();
+        auto identities = registry.view<const Components::Identity>();
+        for (auto e : identities) {
+            const auto id = identities.get<const Components::Identity>(e).unit_id;
+            if (id != state.king_id && id != state.relic_id && id != state.wonder_id) continue;
+            const auto* hp = registry.try_get<Components::Health>(e);
+            const auto* inside = registry.try_get<Components::Garrisoned>(e);
+            const auto* building = registry.try_get<Components::Building>(e);
+            entry["condition_entities"].push_back({{"entity", static_cast<uint32_t>(e)},
+                {"unit", id}, {"owner", OwnerOf(registry, e)}, {"hp", hp ? hp->current_hp : -1},
+                {"dying", registry.all_of<Components::Dying>(e)}, {"has_transform", registry.all_of<Components::Transform>(e)},
+                {"holder", inside ? static_cast<uint32_t>(inside->building) : static_cast<uint32_t>(entt::null)},
+                {"holder_alive", inside && Combat::Alive(registry, inside->building)},
+                {"building_state", building ? static_cast<int>(building->state) : -1}});
+        }
+        entry["relic_inventories"] = nlohmann::json::array();
+        auto shrines = registry.view<const Components::RelicShrine>();
+        for (auto e : shrines) {
+            nlohmann::json inventory = nlohmann::json::array();
+            for (auto relic : shrines.get<const Components::RelicShrine>(e).relics) {
+                const auto* id = registry.try_get<Components::Identity>(relic);
+                inventory.push_back({{"entity", static_cast<uint32_t>(relic)},
+                    {"valid_relic", id && id->unit_id == state.relic_id},
+                    {"on_ground", registry.all_of<Components::Transform>(relic)}});
+            }
+            entry["relic_inventories"].push_back({{"holder", static_cast<uint32_t>(e)},
+                {"owner", OwnerOf(registry, e)}, {"alive", Combat::Alive(registry, e)}, {"entries", inventory}});
+        }
         int owned[Core::kMaxPlayers] = {}, live[Core::kMaxPlayers] = {};
         auto entities = registry.view<const Components::Owner>();
         for (auto e : entities) {
