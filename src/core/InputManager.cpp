@@ -1939,45 +1939,38 @@ void InputManager::ProcessEvent(const SDL_Event& event, ECS::Simulation& sim, Re
                     sel_monks.push_back(e);
                 }
                 if (!sel_monks.empty()) {
-                    entt::entity clicked_relic = entt::null;
-                    auto relics = registry.view<ECS::Components::Transform, ECS::Components::Relic>();
-                    for (auto t : relics) {
-                        if (near_click(relics.get<ECS::Components::Transform>(t), kPickRadius)) {
-                            clicked_relic = t;
-                            break;
+                    std::vector<entt::entity> clicked_targets;
+                    auto targets = registry.view<ECS::Components::Transform, ECS::Components::Identity>();
+                    for (auto t : targets) {
+                        const auto& at = targets.get<ECS::Components::Transform>(t);
+                        if (std::abs(click_x - at.position.x.ToFloat()) > 6.0f ||
+                            std::abs(click_y - at.position.y.ToFloat()) > 6.0f) {
+                            continue;
                         }
+                        const auto* info = ConfigManager::Get().GetUnitInterface(
+                            targets.get<ECS::Components::Identity>(t).unit_id);
+                        const float reach = (info && info->footprint > 0)
+                            ? static_cast<float>(info->footprint) * 0.5f : kPickRadius;
+                        if (near_click(at, reach)) clicked_targets.push_back(t);
                     }
-                    entt::entity clicked_shrine = entt::null;
-                    if (clicked_relic == entt::null) {
-                        auto shrines = registry.view<ECS::Components::Transform, ECS::Components::Building,
-                                                     ECS::Components::Identity>();
-                        for (auto t : shrines) {
-                            const auto& at = shrines.get<ECS::Components::Transform>(t);
-                            if (std::abs(click_x - at.position.x.ToFloat()) > 6.0f ||
-                                std::abs(click_y - at.position.y.ToFloat()) > 6.0f) {
-                                continue;
-                            }
-                            const auto* info = ConfigManager::Get().GetUnitInterface(
-                                shrines.get<ECS::Components::Identity>(t).unit_id);
-                            const float reach = (info && info->footprint > 0)
-                                ? static_cast<float>(info->footprint) * 0.5f : kPickRadius;
-                            if (near_click(at, reach)) { clicked_shrine = t; break; }
-                        }
-                    }
-                    const entt::entity candidate = clicked_relic != entt::null ? clicked_relic : clicked_shrine;
-                    if (candidate != entt::null) {
-                        entt::entity first = entt::null;
+                    entt::entity first = entt::null;
+                    entt::entity errand_target = entt::null;
+                    for (entt::entity t : clicked_targets) {
                         for (entt::entity e : sel_monks) {
-                            if (ECS::Relics::CanFetch(registry, e, candidate) ||
-                                ECS::Relics::CanDeposit(registry, e, candidate)) {
-                                CommandQueue::Get().PushCommand(RelicCommand{e, candidate, Core::LocalPlayer()});
-                                if (first == entt::null) first = e;
+                            if (ECS::Relics::CanFetch(registry, e, t) ||
+                                ECS::Relics::CanDeposit(registry, e, t)) {
+                                CommandQueue::Get().PushCommand(RelicCommand{e, t, Core::LocalPlayer()});
+                                if (first == entt::null) {
+                                    first = e;
+                                    errand_target = t;
+                                }
                             }
                         }
-                        if (first != entt::null) {
-                            Answered(registry, first, Audio::Voices::Order::Move, candidate);
-                            return;
-                        }
+                        if (first != entt::null) break;
+                    }
+                    if (first != entt::null) {
+                        Answered(registry, first, Audio::Voices::Order::Move, errand_target);
+                        return;
                     }
                 }
             }
