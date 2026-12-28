@@ -348,7 +348,14 @@ void Simulation::Update(int32_t dt_ms) {
     { Core::Costs::Scope cost(Core::Costs::Part::Other); Score::Update(registry); }
     // Evaluate terminal score/exploration goals against this tick, including
     // construction, spending, deaths and trigger effects, never the old sheet.
+    const auto* before_victory = Victory::Read(registry);
+    const uint16_t previously_defeated = before_victory ? before_victory->defeated : 0;
     { Core::Costs::Scope cost(Core::Costs::Part::Victory); Victory::Update(registry, grid, dt_ms); }
+    // Achievements must also reflect eliminations made by this evaluation,
+    // even if the game ends now and there will be no subsequent tick.
+    if (const auto* after = Victory::Read(registry); after && after->defeated != previously_defeated) {
+        Score::Update(registry);
+    }
     Core::Costs::EndTick();
 }
 

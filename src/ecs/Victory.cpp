@@ -237,11 +237,12 @@ Core::PlayerId RelicHolder(entt::registry& registry, const State& state) {
 }
 
 // The players still in the game, in seat order.
-std::vector<Core::PlayerId> StillIn(const State& state) {
+std::vector<Core::PlayerId> StillIn(const entt::registry& registry, const State& state) {
     std::vector<Core::PlayerId> in;
+    const uint16_t standing = Standing(registry);
     for (int p = 1; p < Core::kMaxPlayers; ++p) {
         const auto player = static_cast<Core::PlayerId>(p);
-        if (state.setup.players[p].active && !state.outcome.Defeated(player)) in.push_back(player);
+        if (Eligible(state, player) && ((standing >> p) & 1u)) in.push_back(player);
     }
     return in;
 }
@@ -255,7 +256,7 @@ int32_t TotalOf(const entt::registry& registry, Core::PlayerId player) {
 // reached the goal's; or none.
 Core::PlayerId Scored(const entt::registry& registry, const State& state) {
     if (state.goal.score <= 0) return 0;
-    for (Core::PlayerId p : StillIn(state)) {
+    for (Core::PlayerId p : StillIn(registry, state)) {
         if (TotalOf(registry, p) >= state.goal.score) return p;
     }
     return 0;
@@ -265,7 +266,7 @@ Core::PlayerId Scored(const entt::registry& registry, const State& state) {
 Core::PlayerId Highest(const entt::registry& registry, const State& state) {
     Core::PlayerId best = 0;
     int32_t best_score = 0;
-    for (Core::PlayerId p : StillIn(state)) {
+    for (Core::PlayerId p : StillIn(registry, state)) {
         const int32_t score = TotalOf(registry, p);
         if (best == 0 || score > best_score) {
             best = p;
@@ -307,7 +308,7 @@ int RelicsOfSide(const entt::registry& registry, Core::PlayerId player) {
 // none. Conquest is met when nobody else is left off the side.
 Core::PlayerId Custom(const entt::registry& registry, const State& state) {
     const Goal& g = state.goal;
-    const std::vector<Core::PlayerId> in = StillIn(state);
+    const std::vector<Core::PlayerId> in = StillIn(registry, state);
     for (Core::PlayerId p : in) {
         int asked = 0, met = 0;
         if (g.conquest) {
