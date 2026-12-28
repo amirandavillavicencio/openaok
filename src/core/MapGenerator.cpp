@@ -186,12 +186,19 @@ int GrowClump(Physics::Grid& grid, Random& rng, TerrainType target,
     if (budget <= 0 || !grid.InBounds(seed_x, seed_y)) return 0;
 
     std::vector<std::pair<int, int>> frontier{{seed_x, seed_y}};
-    std::vector<uint8_t> claimed(static_cast<size_t>(grid.GetWidth()) * grid.GetHeight(), 0);
+    static std::vector<uint32_t> claimed;
+    static uint32_t stamp = 0;
+    const size_t total = static_cast<size_t>(grid.GetWidth()) * static_cast<size_t>(grid.GetHeight());
+    if (claimed.size() < total) claimed.assign(total, 0);
+    if (++stamp == 0) {
+        std::fill(claimed.begin(), claimed.end(), 0);
+        stamp = 1;
+    }
     int placed = 0;
 
     auto acceptable = [&](int x, int y) {
         if (!grid.InBounds(x, y)) return false;
-        if (claimed[static_cast<size_t>(y) * grid.GetWidth() + x]) return false;
+        if (claimed[static_cast<size_t>(y) * grid.GetWidth() + x] == stamp) return false;
         if (!match_any_base && grid.GetTile(x, y).terrain != base) return false;
         for (const auto& point : avoid) {
             const int dx = x - point.first;
@@ -217,7 +224,7 @@ int GrowClump(Physics::Grid& grid, Random& rng, TerrainType target,
         frontier.pop_back();
 
         if (!acceptable(tile.first, tile.second)) continue;
-        claimed[static_cast<size_t>(tile.second) * grid.GetWidth() + tile.first] = 1;
+        claimed[static_cast<size_t>(tile.second) * grid.GetWidth() + tile.first] = stamp;
         PaintTile(grid, tile.first, tile.second, target);
         if (painted) painted->push_back(tile);
         ++placed;
@@ -594,7 +601,51 @@ std::vector<std::pair<int, int>> MapGenerator::GenerateFromScript(
     struct Zone {
         int x = 0, y = 0, r = 0;
     };
-    std::vector<Zone> kept;
+    struct ZoneGrid {
+        static constexpr int kShift = 4; // 16x16 tile cells
+        int cols = 0;
+        int rows = 0;
+        int max_r = 0;
+        std::vector<std::vector<Zone>> cells;
+
+        void Init(int w, int h) {
+            cols = (w + (1 << kShift) - 1) >> kShift;
+            rows = (h + (1 << kShift) - 1) >> kShift;
+            max_r = 0;
+            cells.assign(static_cast<size_t>(cols) * static_cast<size_t>(rows), {});
+        }
+        void Clear() {
+            for (auto& c : cells) c.clear();
+            max_r = 0;
+        }
+        void Add(const Zone& z) {
+            const int cx = std::clamp(z.x >> kShift, 0, cols - 1);
+            const int cy = std::clamp(z.y >> kShift, 0, rows - 1);
+            cells[static_cast<size_t>(cy * cols + cx)].push_back(z);
+            if (z.r > max_r) max_r = z.r;
+        }
+        bool Blocked(int x, int y) const {
+            if (max_r <= 0) return false;
+            const int x0 = std::max(0, (x - max_r) >> kShift);
+            const int y0 = std::max(0, (y - max_r) >> kShift);
+            const int x1 = std::min(cols - 1, (x + max_r) >> kShift);
+            const int y1 = std::min(rows - 1, (y + max_r) >> kShift);
+            for (int cy = y0; cy <= y1; ++cy) {
+                const size_t row = static_cast<size_t>(cy * cols);
+                for (int cx = x0; cx <= x1; ++cx) {
+                    for (const Zone& z : cells[row + static_cast<size_t>(cx)]) {
+                        const int dx = x - z.x, dy = y - z.y;
+                        if (dx * dx + dy * dy < z.r * z.r) return true;
+                    }
+                }
+            }
+            return false;
+        }
+    };
+    ZoneGrid kept_grid;
+    ZoneGrid apart_grid;
+    kept_grid.Init(width, height);
+    apart_grid.Init(width, height);
     std::vector<uint8_t> occupied(static_cast<size_t>(total_tiles), 0);
     if (const RMSSection* objects = script.GetSection("OBJECTS_GENERATION")) {
         for (const RMSCommand& command : objects->commands) {
@@ -670,17 +721,12 @@ std::vector<std::pair<int, int>> MapGenerator::GenerateFromScript(
                 if (!Rules::Passable(restriction, cfg.GetTerrainArt(tile.terrain).dat_id)) return false;
                 return !restrict_terrain || tile.terrain == on_terrain;
             };
-            std::vector<Zone> apart;
+            apart_grid.Clear();
             // A group's centre: on ground the object may take, clear of the
             // room others keep, and as far from forbidden ground as asked.
             auto open = [&](int x, int y) {
                 if (!fits(x, y)) return false;
-                for (const std::vector<Zone>* list : {&kept, &apart}) {
-                    for (const Zone& z : *list) {
-                        const int dx = x - z.x, dy = y - z.y;
-                        if (dx * dx + dy * dy < z.r * z.r) return false;
-                    }
-                }
+                if (kept_grid.Blocked(x, y) || apart_grid.Blocked(x, y)) return false;
                 for (int dy = -shore_gap; dy <= shore_gap && shore_gap > 0; ++dy) {
                     for (int dx = -shore_gap; dx <= shore_gap; ++dx) {
                         if (dx * dx + dy * dy > shore_gap * shore_gap || !grid.InBounds(x + dx, y + dy)) continue;
@@ -767,8 +813,8 @@ std::vector<std::pair<int, int>> MapGenerator::GenerateFromScript(
                             });
                     }
                 }
-                if (keep_away > 0) kept.push_back({ax, ay, keep_away});
-                if (keep_apart > 0) apart.push_back({ax, ay, keep_apart});
+                if (keep_away > 0) kept_grid.Add({ax, ay, keep_away});
+                if (keep_apart > 0) apart_grid.Add({ax, ay, keep_apart});
             };
 
             if (on_land >= 0) {

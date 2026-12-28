@@ -49,9 +49,13 @@ struct MapSize {
     int victory_years;
 };
 inline constexpr MapSize kMapSizes[] = {
-    {"tiny", 120, "TINY_MAP", 200},     {"small", 144, "SMALL_MAP", 200}, {"medium", 168, "MEDIUM_MAP", 200},
-    {"normal", 200, "LARGE_MAP", 300},  {"large", 220, "HUGE_MAP", 350},  {"giant", 240, "GIGANTIC_MAP", 400},
+    {"tiny", 120, "TINY_MAP", 200},       {"small", 144, "SMALL_MAP", 200},
+    {"medium", 168, "MEDIUM_MAP", 200},   {"normal", 200, "LARGE_MAP", 300},
+    {"large", 220, "HUGE_MAP", 350},      {"giant", 240, "GIGANTIC_MAP", 400},
+    {"massive", 512, "GIGANTIC_MAP", 500}, {"colossal", 1024, "GIGANTIC_MAP", 600},
 };
+constexpr int kOriginalMapSizes = 6;
+constexpr int kMapSizeCount = static_cast<int>(sizeof(kMapSizes) / sizeof(kMapSizes[0]));
 
 // The random map scripts, in the order of the lobby's Map Type list
 // (LANGUAGE.DLL 10875 on, then 10890 Random).

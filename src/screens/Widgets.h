@@ -166,6 +166,8 @@ void DrawDropDown(SDL_Renderer* r, const Theme& theme, const DropDown& d, int mx
 // A click at (x, y). Returns true when it was the drop-down's: opening it,
 // choosing, or closing it again.
 bool ClickDropDown(DropDown& d, int x, int y, int screen_h);
+// Mouse wheel scrolling while the drop-down is open (`delta` > 0 scrolls up).
+bool WheelDropDown(DropDown& d, int delta, int screen_h);
 
 // A check box: the button art's check, with its label to the left.
 struct CheckBox {

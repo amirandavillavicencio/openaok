@@ -168,6 +168,13 @@ std::vector<std::string> CivNames() {
     return names;
 }
 
+std::string MapSizeLabel(int index) {
+    if (index >= 0 && index < Core::kOriginalMapSizes) return Get(10611 + index);
+    if (index == 6) return "Massive (512x512)";
+    if (index == 7) return "Colossal (1024x1024)";
+    return Get(10616);
+}
+
 std::vector<std::string> Numbers(int from, int to) {
     std::vector<std::string> out;
     for (int n = from; n <= to; ++n) out.push_back(std::to_string(n));
@@ -206,7 +213,7 @@ void ResetSettings(Setup& s) {
     for (int id = kMapNames; id <= kMapNames + kScriptCount; ++id) maps.push_back(Get(id));
     setting(s.map, 2, maps, 0);
     std::vector<std::string> sizes;
-    for (int id = 10611; id <= 10616; ++id) sizes.push_back(Get(id));
+    for (int i = 0; i < Core::kMapSizeCount; ++i) sizes.push_back(MapSizeLabel(i));
     setting(s.size, 3, sizes, 0);
     setting(s.resources, 4, {Get(9702), Get(9703), Get(9704)}, 0);
     std::vector<std::string> population;
@@ -248,7 +255,7 @@ Core::GameSetup Settings(const Setup& s) {
     const int map = s.map.selected;
     // Random is drawn at the start; until then no script is named.
     game.map_script = map < kScriptCount ? kScripts[map] : std::string{};
-    game.map_size = Core::kMapSizes[std::clamp(s.size.selected, 0, 5)].tiles;
+    game.map_size = Core::kMapSizes[std::clamp(s.size.selected, 0, Core::kMapSizeCount - 1)].tiles;
     game.resources = s.kind == 2 ? Core::StartingResources::DeathMatch
                    : s.resources.selected == 1 ? Core::StartingResources::Medium
                    : s.resources.selected == 2 ? Core::StartingResources::High
@@ -365,10 +372,10 @@ std::vector<std::string> SummaryLines(const Setup& s) {
     std::vector<std::string> lines;
     lines.push_back(Get(kTypes[game.death_match ? 2 : game.regicide ? 1 : 0]));
     int size = 0;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < Core::kMapSizeCount; ++i) {
         if (Core::kMapSizes[i].tiles == game.map_size) size = i;
     }
-    lines.push_back(Format(9690, Get(10611 + size)));
+    lines.push_back(Format(9690, MapSizeLabel(size)));
     int map = kScriptCount;
     for (int i = 0; i < kScriptCount; ++i) {
         if (game.map_script == kScripts[i]) map = i;
@@ -593,6 +600,11 @@ void LobbyEvent(const SDL_Event& e, Request& request) {
         return;
     }
     if (TypeIntoField(s.say, e)) return;
+    if (e.type == SDL_MOUSEWHEEL) {
+        for (DropDown* d : LobbyDropDowns(s)) {
+            if (WheelDropDown(*d, e.wheel.y, kMenuHeight)) return;
+        }
+    }
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         const auto drops = LobbyDropDowns(s);
         for (DropDown* d : drops) {
@@ -782,6 +794,11 @@ void DrawSingle(SDL_Renderer* r, const Pointer& p) {
 
 void SingleEvent(const SDL_Event& e, Request& request) {
     Setup& s = State();
+    if (e.type == SDL_MOUSEWHEEL) {
+        for (DropDown* d : SetupDropDowns(s)) {
+            if (WheelDropDown(*d, e.wheel.y, kMenuHeight)) return;
+        }
+    }
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         // An open list takes the click first, whether it chooses or closes.
         for (DropDown* d : SetupDropDowns(s)) {

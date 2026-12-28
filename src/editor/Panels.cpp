@@ -46,7 +46,12 @@ std::vector<std::string> PlayerNames(bool gaia) {
 // --- Map (mode 1). -----------------------------------------------------------
 
 void MapPanel(State& s, Ui& ui, const At& at) {
-    static const auto sizes = Range(10611, 10616);
+    static const auto sizes = [] {
+        auto out = Range(10611, 10616);
+        out.emplace_back("Massive (512x512)");
+        out.emplace_back("Colossal (1024x1024)");
+        return out;
+    }();
     static const auto types = Range(10875, 10889);
     // A blank map's ground: the three the list offers.
     static const auto grounds = Strings({10621, 10622, 10624});

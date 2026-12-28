@@ -1005,7 +1005,8 @@ void CliffDrag(State& s, int tx, int ty) {
     if (!s.sim || !(s.laying_cliffs || s.erasing_cliffs)) return;
     const auto [fx, fy] = FileTile(s, tx, ty);
     if (!InMap(s.doc, fx, fy)) return;
-    for (int guard = 0; guard < 4 * kCell * 256 && CliffPoint(s, fx, fy, s.erasing_cliffs); ++guard) {
+    const int span = std::max(256, std::max(s.doc.width, s.doc.height));
+    for (int guard = 0; guard < 4 * kCell * span && CliffPoint(s, fx, fy, s.erasing_cliffs); ++guard) {
     }
 }
 
@@ -1024,7 +1025,7 @@ void CliffUp(State& s) {
 }
 
 void Generate(State& s) {
-    const int tiles = Core::kMapSizes[std::clamp(s.map_size, 0, 5)].tiles;
+    const int tiles = Core::kMapSizes[std::clamp(s.map_size, 0, Core::kMapSizeCount - 1)].tiles;
     if (s.map_kind == 0) {
         // A blank map: the size, all one terrain, nothing on it.
         const int dat = kPaintTerrains[std::clamp(s.default_terrain, 0, kPaintTerrainCount - 1)].dat;

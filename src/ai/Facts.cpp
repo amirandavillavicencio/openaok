@@ -409,8 +409,11 @@ bool Test(Turn& turn, const Script::Expr& e) {
     case Fact::MapSize: {
         if (setup == nullptr) return false;
         int index = -1;
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < Core::kOriginalMapSizes; ++i) {
             if (Core::kMapSizes[i].tiles == setup->map_size) index = i;
+        }
+        if (index < 0 && setup->map_size > Core::kMapSizes[Core::kOriginalMapSizes - 1].tiles) {
+            index = Core::kOriginalMapSizes - 1;
         }
         return index == a[0];
     }

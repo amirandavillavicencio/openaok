@@ -185,6 +185,9 @@ std::vector<std::string> Symbols(const Core::GameSetup& setup, Core::PlayerId se
         for (const char* c = size.name; *c; ++c) symbol.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(*c))));
         out.push_back(symbol + "-MAP");
     }
+    if (setup.map_size > Core::kMapSizes[Core::kOriginalMapSizes - 1].tiles) {
+        out.emplace_back("GIANT-MAP");
+    }
     out.push_back("POPULATION-CAP-" + std::to_string(std::min(setup.population_limit, kScriptPopulationMost)));
     static const char* kAges[] = {"DARK-AGE-START", "FEUDAL-AGE-START", "CASTLE-AGE-START",
                                   "IMPERIAL-AGE-START", "POST-IMPERIAL-AGE-START"};

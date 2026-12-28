@@ -80,26 +80,44 @@ std::vector<int> Way(const Physics::Grid& grid, const Figures& f, std::pair<int,
     std::priority_queue<Open, std::vector<Open>, std::greater<Open>> open;
     const int start = from.second * w + from.first;
     const int goal = to.second * w + to.first;
+    // On giant maps (>240), guide Dijkstra with an admissible Chebyshev A*
+    // heuristic to avoid scanning millions of tiles per player pair.
+    int64_t min_step = INT64_MAX;
+    const bool use_heuristic = w > 240 || h > 240;
+    if (use_heuristic) {
+        for (int c : f.cost) {
+            if (c > 0 && c < min_step) min_step = c;
+        }
+        if (min_step == INT64_MAX) min_step = 0;
+    }
+    auto heuristic = [&](int x, int y) -> int64_t {
+        if (!use_heuristic || min_step <= 0) return 0;
+        const int dx = x > to.first ? x - to.first : to.first - x;
+        const int dy = y > to.second ? y - to.second : to.second - y;
+        return static_cast<int64_t>(std::max(dx, dy)) * min_step;
+    };
     spent[static_cast<size_t>(start)] = 0;
-    open.push({0, start});
+    open.push({heuristic(from.first, from.second), start});
     static constexpr int kDx[8] = {1, -1, 0, 0, 1, 1, -1, -1};
     static constexpr int kDy[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     while (!open.empty()) {
-        const auto [cost, at] = open.top();
+        const auto [prio, at] = open.top();
         open.pop();
-        if (cost != spent[static_cast<size_t>(at)]) continue;
-        if (at == goal) break;
         const int x = at % w, y = at / w;
+        const int64_t cost = spent[static_cast<size_t>(at)];
+        if (prio != cost + heuristic(x, y)) continue;
+        if (at == goal) break;
         for (int k = 0; k < 8; ++k) {
             const int nx = x + kDx[k], ny = y + kDy[k];
             if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
             const int step = f.cost[Index(grid.GetTile(nx, ny).terrain)];
             if (step <= 0) continue;
             const int next = ny * w + nx;
-            if (cost + step < spent[static_cast<size_t>(next)]) {
-                spent[static_cast<size_t>(next)] = cost + step;
+            const int64_t next_cost = cost + step;
+            if (next_cost < spent[static_cast<size_t>(next)]) {
+                spent[static_cast<size_t>(next)] = next_cost;
                 back[static_cast<size_t>(next)] = at;
-                open.push({cost + step, next});
+                open.push({next_cost + heuristic(nx, ny), next});
             }
         }
     }

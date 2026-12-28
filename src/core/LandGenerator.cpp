@@ -1,6 +1,7 @@
 #include "core/LandGenerator.h"
 
 #include <algorithm>
+#include <climits>
 
 #include "core/ConfigManager.h"
 
@@ -92,7 +93,9 @@ class Grower {
 public:
     Grower(int width, int height, std::vector<Land>& lands)
         : width_(width), height_(height), lands_(lands),
-          owner_(static_cast<size_t>(width) * static_cast<size_t>(height), -1) {}
+          owner_(static_cast<size_t>(width) * static_cast<size_t>(height), -1),
+          block_cols_((width + 7) >> 3), block_rows_((height + 7) >> 3),
+          block_zone_(static_cast<size_t>(block_cols_) * static_cast<size_t>(block_rows_), kBlockEmpty) {}
 
     // Takes the base square about each origin, then grows every land in turn.
     void Run(Random& rng) {
@@ -120,6 +123,22 @@ private:
     bool ClearOfOtherZones(const Land& land, int x, int y) const {
         const int d = land.avoidance;
         if (d <= 0) return true;
+        const int bx0 = std::max(0, (x - d) >> 3);
+        const int by0 = std::max(0, (y - d) >> 3);
+        const int bx1 = std::min(block_cols_ - 1, (x + d) >> 3);
+        const int by1 = std::min(block_rows_ - 1, (y + d) >> 3);
+        bool may_touch = false;
+        for (int by = by0; by <= by1 && !may_touch; ++by) {
+            const size_t row = static_cast<size_t>(by * block_cols_);
+            for (int bx = bx0; bx <= bx1; ++bx) {
+                const int32_t bz = block_zone_[row + static_cast<size_t>(bx)];
+                if (bz != kBlockEmpty && bz != land.zone) {
+                    may_touch = true;
+                    break;
+                }
+            }
+        }
+        if (!may_touch) return true;
         for (int oy = -d; oy <= d; ++oy) {
             for (int ox = -d; ox <= d; ++ox) {
                 const int nx = x + ox;
@@ -135,6 +154,9 @@ private:
     void Take(int l, int x, int y) {
         Land& land = lands_[static_cast<size_t>(l)];
         owner_[static_cast<size_t>(Index(x, y))] = static_cast<int16_t>(l);
+        int32_t& bz = block_zone_[static_cast<size_t>((y >> 3) * block_cols_ + (x >> 3))];
+        if (bz == kBlockEmpty) bz = land.zone;
+        else if (bz != land.zone) bz = kBlockMixed;
         ++land.size;
         static constexpr int kDx[4] = {1, -1, 0, 0};
         static constexpr int kDy[4] = {0, 0, 1, -1};
@@ -230,10 +252,16 @@ private:
         return true;
     }
 
+    static constexpr int32_t kBlockEmpty = INT32_MIN;
+    static constexpr int32_t kBlockMixed = INT32_MIN + 1;
+
     int width_;
     int height_;
     std::vector<Land>& lands_;
     std::vector<int16_t> owner_;
+    int block_cols_;
+    int block_rows_;
+    std::vector<int32_t> block_zone_;
 };
 
 } // namespace

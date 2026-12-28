@@ -87,7 +87,7 @@ bool CheckPopulation() {
     const Script script_200 = ScriptWith(200);
     const Script script_most = ScriptWith(most);
     if (Core::kPopulationLimits[0] != 25 || most != 10000 || !rising) {
-        verdict = "the choices do not run from 25 up to 1000";
+        verdict = "the choices do not run from 25 up to 10000";
     } else if (!original) {
         verdict = "an original choice is missing";
     } else if (at_200 != 200) {

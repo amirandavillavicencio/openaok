@@ -453,6 +453,14 @@ bool ClickDropDown(DropDown& d, int x, int y, int screen_h) {
     return false;
 }
 
+bool WheelDropDown(DropDown& d, int delta, int screen_h) {
+    if (!d.enabled || !d.open) return false;
+    const int max_scroll = std::max(0, static_cast<int>(d.items.size()) - DropDownRows(d, screen_h));
+    if (max_scroll == 0) return false;
+    d.scroll = std::clamp(d.scroll - delta, 0, max_scroll);
+    return true;
+}
+
 void DrawCheckBox(SDL_Renderer* r, const Theme& theme, const CheckBox& c, int mx, int my,
                   bool held) {
     // Sunk into the page, which shows through it; pressed, it rises.
