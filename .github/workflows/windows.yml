@@ -6,9 +6,10 @@ name: Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, total-war]
     tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 jobs:
   exe:
@@ -18,6 +19,21 @@ jobs:
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v4
+      - name: Check fixed-point determinism gate
+        run: |
+          FLOAT_PATTERN='\b(float|double)\b|ToFloat\(\)|\b[0-9]+\.[0-9]*f\b|(^|[^0-9A-Za-z_.])[0-9]*\.[0-9]+\b'
+          FLOATS="$(grep -rnE "$FLOAT_PATTERN" src/ecs src/pathfinding src/physics src/ai \
+            | while IFS= read -r line; do
+                code="${line#*:*:}"
+                code="${code%%//*}"
+                if printf '%s\n' "$code" | grep -qE "$FLOAT_PATTERN"; then printf '%s\n' "$line"; fi
+              done || true)"
+          if [ -n "$FLOATS" ]; then
+            echo "FLOATING POINT IN SIMULATION CODE:" >&2
+            echo "$FLOATS" >&2
+            exit 1
+          fi
+          echo "Fixed-point gate OK: no floats in simulation code."
       - name: Tools
         run: |
           sudo apt-get update -qq
