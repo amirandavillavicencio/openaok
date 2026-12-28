@@ -154,6 +154,7 @@ int Run(int ticks) {
     if (runs("packing")) ok &= CheckPacking();
     if (runs("converted")) ok &= CheckConversion();
     if (runs("modes")) ok &= CheckModes();
+    if (runs("victoryboundaries")) ok &= CheckVictoryBoundaries();
     if (runs("cheats")) ok &= CheckCheats();
     if (runs("scenario")) ok &= CheckScenario();
     if (runs("waypoints")) ok &= CheckWaypoints();
