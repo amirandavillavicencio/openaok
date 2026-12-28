@@ -1,5 +1,6 @@
 #include "verify/Harness.h"
 #include <cstdio>
+#include <cstdlib>
 #include "verify/AIGame.h"
 #include "verify/Stress.h"
 #include "ecs/Simulation.h"
@@ -16,6 +17,7 @@
 namespace Verify {
 bool CheckVictoryEndurance() {
     for (int mode = 0; mode < 3; ++mode) {
+        if (const char* only = std::getenv("AOE_ENDURANCE_MODE"); only && std::atoi(only) != mode) continue;
         auto setup = Stress::Setup();
         setup.map_size = mode == 0 ? 240 : mode == 1 ? 512 : 1024;
         setup.population_limit = mode == 0 ? 200 : 10000;

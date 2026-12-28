@@ -131,6 +131,7 @@ if(WIN32)
             $<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.>)
         target_link_libraries(OpenAoK PRIVATE ssp)
         target_link_options(OpenAoK PRIVATE
+            "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/OpenAoK.map"
             -static-libgcc -static-libstdc++ -static
             -fstack-protector-strong
             -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va -Wl,--tsaware
