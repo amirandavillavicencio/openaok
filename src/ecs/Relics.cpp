@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "core/FixedMath.h"
+#include "core/GameSetup.h"
 #include "core/Rules.h"
 #include "ecs/BuildingGeometry.h"
 #include "ecs/Buildings.h"
@@ -242,12 +243,16 @@ void Update(entt::registry& registry, const Physics::Grid& grid, int32_t dt_ms) 
     }
 
     // Shrines pay.
+    const auto* setup = registry.ctx().find<Core::GameSetup>();
+    const Core::Fixed32 rate = (setup != nullptr && setup->fast_economy)
+        ? kGoldPerRelic * Core::Fixed32(2)
+        : kGoldPerRelic;
     auto shrines = registry.view<Components::RelicShrine, Components::Transform>();
     for (auto building : shrines) {
         auto& shrine = shrines.get<Components::RelicShrine>(building);
         Players::Player* player = Players::Find(registry, OwnerOf(registry, building));
         if (player == nullptr || shrine.relics.empty()) continue;
-        shrine.gold = shrine.gold + kGoldPerRelic * Core::Fixed32(static_cast<int>(shrine.relics.size())) *
+        shrine.gold = shrine.gold + rate * Core::Fixed32(static_cast<int>(shrine.relics.size())) *
                                         Core::Fixed32(dt_ms) / Core::Fixed32(1000);
         const int whole = shrine.gold.ToInt();
         if (whole > 0) {

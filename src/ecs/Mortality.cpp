@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/ConfigManager.h"
+#include "core/GameSetup.h"
 #include "core/Rules.h"
 #include "ecs/Buildings.h"
 #include "ecs/Players.h"
@@ -236,12 +237,16 @@ void Update(entt::registry& registry, Physics::Grid& /*grid*/, int32_t dt_ms) {
         registry.destroy(e);
     }
 
-    // Bodies lie their time; carcasses rot until nothing is left.
+    // Bodies lie their time; carcasses rot until nothing is left (unless
+    // infinite resources is enabled).
+    const auto* setup = registry.ctx().find<Core::GameSetup>();
+    const bool infinite_resources = setup != nullptr && setup->infinite_resources;
     std::vector<entt::entity> gone;
     auto bodies = registry.view<Components::Corpse>();
     for (auto e : bodies) {
         auto& corpse = bodies.get<Components::Corpse>(e);
         if (auto* food = registry.try_get<Components::Resource>(e)) {
+            if (infinite_resources) continue;
             corpse.rot = corpse.rot +
                          corpse.rot_per_second * Core::Fixed32(dt_ms) / Core::Fixed32(1000);
             const int lost = corpse.rot.ToInt();

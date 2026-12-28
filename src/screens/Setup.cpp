@@ -911,6 +911,14 @@ void OpenLobby(Net::Session& session) {
         for (int i = 0; i < kScriptCount; ++i) {
             if (game.map_script == kScripts[i]) s.map.selected = i;
         }
+        for (int i = 0; i < Core::kMapSizeCount; ++i) {
+            if (Core::kMapSizes[i].tiles == game.map_size) s.size.selected = i;
+        }
+        for (int i = 0; i < Core::kPopulationChoices; ++i) {
+            if (Core::kPopulationLimits[i] == game.population_limit) s.population.selected = i;
+        }
+        s.infinite_resources.checked = game.infinite_resources;
+        s.fast_economy.checked = game.fast_economy;
         Publish(s);
     }
     Screens::Open(Id::MultiplayerSetup);
