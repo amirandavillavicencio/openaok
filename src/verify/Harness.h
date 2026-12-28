@@ -576,4 +576,9 @@ bool CheckEditor();
 // infinite resources and fast economy (off by default). Prints "totalwar=".
 bool CheckTotalWar();
 
+// Automatic font fallback when CD-only fonts (e.g. Lucida Blackletter) are
+// absent, and non-empty translated labels for menus and dialogs. Prints
+// "fontfallback=".
+bool CheckFontFallback();
+
 } // namespace Verify

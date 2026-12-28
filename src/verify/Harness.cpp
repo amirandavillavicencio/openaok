@@ -159,6 +159,7 @@ int Run(int ticks) {
     if (runs("waypoints")) ok &= CheckWaypoints();
     if (runs("editor")) ok &= CheckEditor();
     if (runs("totalwar")) ok &= CheckTotalWar();
+    if (runs("fontfallback")) ok &= CheckFontFallback();
     return ok ? 0 : 3;
 }
 

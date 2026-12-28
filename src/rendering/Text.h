@@ -60,8 +60,10 @@ enum Font : int {
     kFontCount = 34,
 };
 
-// Opens every face in the table. `font_dir` holds the CD's fonts; Arial comes
-// from the system. False only if no face at all could be opened.
+// Opens every face in the table. `font_dir` holds the CD's fonts; Arial and
+// automatic fallbacks for missing CD fonts are resolved from `font_dir`,
+// `../fonts` and the system font folders. False only if no face at all could
+// be opened.
 bool Init(SDL_Renderer* renderer, const std::string& font_dir);
 
 // Arial's regular and bold files. Liberation Sans stands in for Arial when
@@ -75,6 +77,28 @@ struct ArialFiles {
 // any case: the first folder's copy where two have one. Empty when there is
 // neither Arial nor Liberation Sans.
 ArialFiles FindArial(const std::vector<std::string>& folders);
+
+// Result of resolving a logical font family and style against a list of font
+// folders. When the original family is missing, `fallback` is true and
+// `family` names the substitute family selected.
+struct ResolvedFont {
+    std::string path;
+    std::string family;
+    bool embolden = false;
+    bool fallback = false;
+};
+
+// Resolves `family` (case-insensitively) across `folders` and their
+// subfolders in order, falling back automatically to aesthetically compatible
+// fonts (e.g. Georgia / Palatino / Times / Papyrus / Arial) when the original
+// CD font is absent.
+ResolvedFont ResolveFont(const std::vector<std::string>& folders,
+                         std::string_view family, bool bold, bool italic);
+
+// How many of the `kFontCount` table entries are open, and whether `font` is
+// currently backed by an automatic fallback family.
+int OpenCount();
+bool IsFallback(int font);
 
 // The cell height of one line, and the baseline's depth into it, in pixels.
 int Height(int font);

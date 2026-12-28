@@ -166,6 +166,7 @@ SCENARIO="$(echo "$OUTPUT" | grep '^scenario=')"
 WAYPOINTS="$(echo "$OUTPUT" | grep '^waypoints=')"
 EDITOR="$(echo "$OUTPUT" | grep '^editor=')"
 TOTALWAR="$(echo "$OUTPUT" | grep '^totalwar=')"
+FONTFALLBACK="$(echo "$OUTPUT" | grep '^fontfallback=')"
 
 STATUS=0
 
@@ -1251,6 +1252,15 @@ if [ "$TOTALWAR" = "totalwar=ok" ]; then
 else
     echo "TOTAL WAR CHECK FAILED" >&2
     echo "  $TOTALWAR" >&2
+    STATUS=1
+fi
+
+# Automatic font fallback when CD decorative fonts are missing.
+if [ "$FONTFALLBACK" = "fontfallback=ok" ]; then
+    echo "fontfallback OK"
+else
+    echo "FONT FALLBACK CHECK FAILED" >&2
+    echo "  $FONTFALLBACK" >&2
     STATUS=1
 fi
 

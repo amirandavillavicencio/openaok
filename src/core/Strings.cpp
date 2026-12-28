@@ -22,11 +22,23 @@ bool Load(const std::string& path) {
         return false;
     }
     nlohmann::json data;
-    in >> data;
-    for (auto it = data.begin(); it != data.end(); ++it) {
-        if (it.value().is_string()) g_strings[std::stoi(it.key())] = it.value().get<std::string>();
+    try {
+        in >> data;
+    } catch (...) {
+        std::cerr << "[Strings] Failed to parse " << path << std::endl;
+        return false;
     }
-    return true;
+    if (!data.is_object()) return false;
+    g_strings.clear();
+    for (auto it = data.begin(); it != data.end(); ++it) {
+        if (!it.value().is_string()) continue;
+        try {
+            g_strings[std::stoi(it.key())] = it.value().get<std::string>();
+        } catch (...) {
+            continue;
+        }
+    }
+    return !g_strings.empty();
 }
 
 const std::string& Get(int id) {
