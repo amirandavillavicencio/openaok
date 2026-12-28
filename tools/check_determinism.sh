@@ -165,6 +165,7 @@ CHEATS="$(echo "$OUTPUT" | grep '^cheats=')"
 SCENARIO="$(echo "$OUTPUT" | grep '^scenario=')"
 WAYPOINTS="$(echo "$OUTPUT" | grep '^waypoints=')"
 EDITOR="$(echo "$OUTPUT" | grep '^editor=')"
+TOTALWAR="$(echo "$OUTPUT" | grep '^totalwar=')"
 
 STATUS=0
 
@@ -1240,6 +1241,16 @@ if [ "$EDITOR" = "editor=ok" ]; then
 else
     echo "SCENARIO WRITER FAILED" >&2
     echo "  $EDITOR" >&2
+    STATUS=1
+fi
+
+# Total War: giant maps, pop limits up to 10000, mass recruitment, speeds,
+# infinite resources and fast economy.
+if [ "$TOTALWAR" = "totalwar=ok" ]; then
+    echo "totalwar OK"
+else
+    echo "TOTAL WAR CHECK FAILED" >&2
+    echo "  $TOTALWAR" >&2
     STATUS=1
 fi
 

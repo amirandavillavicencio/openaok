@@ -571,4 +571,9 @@ bool CheckWaypoints();
 // a point. Prints "editor=".
 bool CheckEditor();
 
+// Total War features: 2000/5000/10000 population limits, 512x512/1024x1024
+// giant maps, mass recruitment batches (10/50/100), x3/x5/x10 speeds,
+// infinite resources and fast economy (off by default). Prints "totalwar=".
+bool CheckTotalWar();
+
 } // namespace Verify
