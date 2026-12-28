@@ -355,8 +355,8 @@ bool CountRelics(const entt::registry& registry, Core::PlayerId holder, Core::Pl
 
 // Out of the game other than by resigning: the bit, the news, and the event
 // on the player's history.
-void Out(entt::registry& registry, State& state, Core::PlayerId player) {
-    Audit(registry, state, "eliminated", player);
+void Out(entt::registry& registry, State& state, Core::PlayerId player, const char* reason = "no-standing-entities") {
+    Audit(registry, state, reason, player);
     state.outcome.defeated |= static_cast<uint16_t>(1u << player);
     Events::Emit(registry, {.kind = Events::Kind::Defeated, .player = player});
     const auto* score = registry.ctx().find<Score::Table>();
@@ -378,7 +378,7 @@ void Win(entt::registry& registry, State& state, Core::PlayerId side_of, const c
             state.outcome.winners |= static_cast<uint16_t>(1u << p);
             Events::Emit(registry, {.kind = Events::Kind::Won, .player = player});
         } else if (!state.outcome.Defeated(player)) {
-            Out(registry, state, player);
+            Out(registry, state, player, "opponent-victory");
         }
     }
     Audit(registry, state, "outcome", side_of);
@@ -468,7 +468,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
             if (!state->setup.players[p].active || state->outcome.Defeated(player)) continue;
             if (HasKing(registry, player)) continue;
             std::printf("[Victory] player=%u eliminated: no living owned king\n", static_cast<unsigned>(player));
-            Out(registry, *state, player);
+            Out(registry, *state, player, "missing-living-king");
             Eliminate(registry, grid, player);
         }
     }
@@ -504,6 +504,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
                 Win(registry, *state, p, "time-limit");
             } else {
                 state->outcome.over = true;
+                Audit(registry, *state, "time-limit-no-eligible-winner", 0);
             }
             return;
         }
@@ -538,6 +539,7 @@ void Update(entt::registry& registry, Physics::Grid& grid, int32_t dt_ms) {
     // allied each way with allied victory -- has won. None at all: nobody has.
     if (left.empty()) {
         state->outcome.over = true;
+        Audit(registry, *state, "no-surviving-sides", 0);
         return;
     }
     bool one_side = true;
@@ -589,7 +591,7 @@ void Declare(entt::registry& registry, uint16_t winners) {
             state->outcome.winners |= static_cast<uint16_t>(1u << p);
             Events::Emit(registry, {.kind = Events::Kind::Won, .player = player});
         } else {
-            Out(registry, *state, player);
+            Out(registry, *state, player, "scenario-defeat");
         }
     }
     Audit(registry, *state, "scenario-outcome", 0);
