@@ -1,5 +1,6 @@
 #include "Window.h"
 #include "GraphicCache.h"
+#include "TextureManager.h"
 #include "Pad.h"
 #include "TextInput.h"
 #include "Touch.h"
@@ -142,6 +143,12 @@ bool Window::Fullscreen() const {
 
 void Window::Shutdown() {
     if (g_main == this) g_main = nullptr;
+    // SDL_DestroyRenderer also frees its textures. Empty the owning caches
+    // first so their static destructors cannot free dangling SDL pointers.
+    if (renderer) {
+        GraphicCache::Get().Shutdown();
+        TextureManager::Get().Shutdown();
+    }
     if (frame)    { SDL_DestroyTexture(frame);     frame = nullptr; }
     if (renderer) { SDL_DestroyRenderer(renderer); renderer = nullptr; }
     if (window)   { SDL_DestroyWindow(window);     window = nullptr; }
