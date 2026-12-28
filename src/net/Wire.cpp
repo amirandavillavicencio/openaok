@@ -325,6 +325,8 @@ void Write(Writer& out, const Core::GameSetup& setup) {
     out.U8(setup.lock_teams ? 1 : 0);
     out.U8(setup.all_techs ? 1 : 0);
     out.U8(setup.cheats ? 1 : 0);
+    out.U8(setup.infinite_resources ? 1 : 0);
+    out.U8(setup.fast_economy ? 1 : 0);
     // A game of a scenario: its file, and each seat's own age.
     out.Text(setup.scenario);
     out.I32(setup.scenario_entry);
@@ -361,6 +363,8 @@ bool Read(Reader& in, Core::GameSetup& setup) {
     setup.lock_teams = in.U8() != 0;
     setup.all_techs = in.U8() != 0;
     setup.cheats = in.U8() != 0;
+    setup.infinite_resources = in.U8() != 0;
+    setup.fast_economy = in.U8() != 0;
     setup.scenario = in.Text();
     setup.scenario_entry = in.I32();
     for (int seat = 0; seat < Core::kMaxPlayers; ++seat) setup.players[seat].starting_age = in.I32();

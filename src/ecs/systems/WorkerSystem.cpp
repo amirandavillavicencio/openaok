@@ -8,6 +8,7 @@
 #include "ecs/components/Identity.h"
 #include "core/ConfigManager.h"
 #include "core/FixedMath.h"
+#include "core/GameSetup.h"
 #include "ecs/components/Health.h"
 #include "ecs/components/Sprite.h"
 #include "ecs/BuildingGeometry.h"
@@ -697,6 +698,9 @@ void TakeUp(const entt::registry& registry, entt::entity self, Components::Worke
 } // namespace
 
 void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t fixed_dt_ms) {
+    const auto* game_setup = registry.ctx().find<Core::GameSetup>();
+    const bool infinite_resources = game_setup != nullptr && game_setup->infinite_resources;
+    const bool fast_economy = game_setup != nullptr && game_setup->fast_economy;
     auto view = registry.view<Components::Worker, Components::Transform>();
     BeginCrews(registry);
     g_worker_cache.active = true;
@@ -963,9 +967,10 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                     Felling::Fell(registry, worker.target_resource);
                 }
                 worker.felling = entt::null;
-                const Core::Fixed32 per_second =
+                Core::Fixed32 per_second =
                     ((job && job->work_rate.value > 0) ? job->work_rate : Core::Fixed32(1)) *
                     TaskValue(registry, job, worker.target_resource);
+                if (fast_economy) per_second = per_second * Core::Fixed32(3);
 
                 worker.gather_progress = worker.gather_progress +
                     per_second * Core::Fixed32(fixed_dt_ms) / Core::Fixed32(1000);
@@ -998,14 +1003,14 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                     const int slot = static_cast<int>(resource.type);
                     // How much this job can shoulder, from the dat: ten for a
                     // villager, thirty-five for a hunter carrying meat.
-                    const int capacity =
-                        (job && job->carry > 0) ? job->carry : worker.max_carry;
+                    int capacity = (job && job->carry > 0) ? job->carry : worker.max_carry;
+                    if (fast_economy) capacity *= 2;
                     const int room = capacity - worker.carried[slot];
-                    const int taken = std::min(
-                        std::min(whole, resource.current_amount),
-                        std::max(0, room));
+                    const int taken = infinite_resources
+                        ? std::min(whole, std::max(0, room))
+                        : std::min(std::min(whole, resource.current_amount), std::max(0, room));
                     worker.carried[slot] += taken;
-                    resource.current_amount -= taken;
+                    if (!infinite_resources) resource.current_amount -= taken;
                     worker.carry_type = resource.type;
 
                     if (resource.current_amount <= 0) {
@@ -1306,8 +1311,9 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                     // "aegis": up at the first blow.
                     const bool instant = site_owner != nullptr &&
                                          Cheats::Aegis(registry, site_owner->player_id);
+                    const int32_t build_dt = fast_economy ? fixed_dt_ms * 2 : fixed_dt_ms;
                     const Core::Fixed32 share = instant ? Core::Fixed32(1)
-                        : CrewRate(crew) * Core::Fixed32(fixed_dt_ms) /
+                        : CrewRate(crew) * Core::Fixed32(build_dt) /
                               (Core::Fixed32(crew) * Core::Fixed32(build_ms));
                     const Core::Fixed32 before = raising->progress;
                     raising->progress =

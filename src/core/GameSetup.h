@@ -132,6 +132,10 @@ struct GameSetup {
     bool cheats = false;
     // The game is recorded to a file as it is played.
     bool record = false;
+    // Total War options (disabled by default to preserve original gameplay):
+    // map resources never deplete when gathered; economy gathers/builds faster.
+    bool infinite_resources = false;
+    bool fast_economy = false;
     // A game of a scenario rather than a random map (scenario/Scenario.h):
     // the .scn file, or the campaign file and which of its scenarios
     // (`scenario_entry`, -1 for a lone .scn). The world -- map, units,

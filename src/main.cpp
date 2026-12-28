@@ -509,6 +509,10 @@ void ParseFlags(int argc, char* argv[], Launch& launch) {
             }
         } else if (arg == "--all-techs") {
             setup.all_techs = true;
+        } else if (arg == "--infinite-resources") {
+            setup.infinite_resources = true;
+        } else if (arg == "--fast-economy") {
+            setup.fast_economy = true;
         } else if (arg == "--cheats") {
             // The lobby's Allow Cheats.
             setup.cheats = true;

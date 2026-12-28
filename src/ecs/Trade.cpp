@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "core/FixedMath.h"
+#include "core/GameSetup.h"
 #include "ecs/BuildingGeometry.h"
 #include "ecs/Combat.h"
 #include "ecs/Events.h"
@@ -293,6 +294,9 @@ void Update(entt::registry& registry, const Physics::Grid& grid, int32_t dt_ms) 
                 if (partner_lost) trader.active = false;
             } else {
                 trader.gold = Pay(registry, grid, trader.home, trader.partner);
+                if (const auto* gs = registry.ctx().find<Core::GameSetup>(); gs != nullptr && gs->fast_economy) {
+                    trader.gold = trader.gold * Core::Fixed32(2);
+                }
                 trader.loaded = true;
                 Turn(registry, unit, LoadedUnit(*rules, UnitIdOf(registry, unit)));
             }

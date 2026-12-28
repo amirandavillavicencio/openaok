@@ -66,6 +66,7 @@ struct Setup {
     // row under Victory, each shown for its own.
     DropDown time, score;
     CheckBox team_together, lock_teams, all_techs, record;
+    CheckBox infinite_resources, fast_economy;
     Button start, cancel, reset, tech_tree;
 
     // The lobby of a network game.
@@ -233,6 +234,8 @@ void ResetSettings(Setup& s) {
     s.all_techs = CheckBox{SDL_Rect{613, 401, 24, 26}, false};
     s.record = CheckBox{SDL_Rect{740, 401, 24, 26}, false};
     s.cheats = CheckBox{SDL_Rect{613, 429, 24, 26}, false};
+    s.infinite_resources = CheckBox{SDL_Rect{613, 457, 24, 26}, false};
+    s.fast_economy = CheckBox{SDL_Rect{740, 457, 24, 26}, false};
 }
 
 void ResetSetup(Setup& s) {
@@ -275,6 +278,8 @@ Core::GameSetup Settings(const Setup& s) {
     game.lock_teams = s.lock_teams.checked;
     game.all_techs = s.all_techs.checked;
     game.record = s.record.checked;
+    game.infinite_resources = s.infinite_resources.checked;
+    game.fast_economy = s.fast_economy.checked;
     // A game against the computer allows cheats: its lobby has no box for
     // them. A network game's has (13526).
     game.cheats = Network() ? s.cheats.checked : true;
@@ -407,6 +412,8 @@ std::vector<std::string> SummaryLines(const Setup& s) {
     lines.push_back(Format(9659, yes(game.cheats)));
     lines.push_back(Format(9712, game.population_limit));
     lines.push_back(Format(9797, yes(game.lock_teams)));
+    if (game.infinite_resources) lines.push_back(std::string("Infinite Resources: ") + yes(true));
+    if (game.fast_economy) lines.push_back(std::string("Fast Economy: ") + yes(true));
     return lines;
 }
 
@@ -536,6 +543,12 @@ void DrawLobby(SDL_Renderer* r, const Pointer& p) {
                      Align::Right, false);
             DrawCheckBox(r, theme, *c.c, p.x, p.y, p.held);
         }
+        DrawText(r, Text::kGeorgia9B, s.infinite_resources.box.x - 7, s.infinite_resources.box.y + 5,
+                 "Infinite Res.", ink, ink, Align::Right, false);
+        DrawCheckBox(r, theme, s.infinite_resources, p.x, p.y, p.held);
+        DrawText(r, Text::kGeorgia9B, s.fast_economy.box.x - 7, s.fast_economy.box.y + 5,
+                 "Fast Econ.", ink, ink, Align::Right, false);
+        DrawCheckBox(r, theme, s.fast_economy, p.x, p.y, p.held);
         DrawButton(r, theme, s.reset, StateOf(s.reset, p.x, p.y, p.held));
     } else {
         DrawText(r, Text::kBlackletter14, 532, 50, Get(9682), ink, ink, Align::Left, false);
@@ -638,7 +651,8 @@ void LobbyEvent(const SDL_Event& e, Request& request) {
             }
         }
         if (Hosting() && !Table().restoring) {
-            for (CheckBox* c : {&s.team_together, &s.lock_teams, &s.all_techs, &s.record, &s.cheats}) {
+            for (CheckBox* c : {&s.team_together, &s.lock_teams, &s.all_techs, &s.record, &s.cheats,
+                                &s.infinite_resources, &s.fast_economy}) {
                 if (Hit(c->box, e.button.x, e.button.y)) {
                     c->checked = !c->checked;
                     Click();
@@ -769,6 +783,12 @@ void DrawSingle(SDL_Renderer* r, const Pointer& p) {
     for (const CheckBox* c : {&s.team_together, &s.lock_teams, &s.all_techs, &s.record}) {
         DrawCheckBox(r, theme, *c, p.x, p.y, p.held);
     }
+    DrawText(r, Text::kGeorgia9B, s.infinite_resources.box.x - 7, s.infinite_resources.box.y + 5,
+             "Infinite Res.", ink, ink, Align::Right, false);
+    DrawCheckBox(r, theme, s.infinite_resources, p.x, p.y, p.held);
+    DrawText(r, Text::kGeorgia9B, s.fast_economy.box.x - 7, s.fast_economy.box.y + 5,
+             "Fast Econ.", ink, ink, Align::Right, false);
+    DrawCheckBox(r, theme, s.fast_economy, p.x, p.y, p.held);
     for (const Button* b : {&s.start, &s.cancel, &s.reset}) {
         DrawButton(r, theme, *b, StateOf(*b, p.x, p.y, p.held));
     }
@@ -818,7 +838,8 @@ void SingleEvent(const SDL_Event& e, Request& request) {
                 return;
             }
         }
-        for (CheckBox* c : {&s.team_together, &s.lock_teams, &s.all_techs, &s.record}) {
+        for (CheckBox* c : {&s.team_together, &s.lock_teams, &s.all_techs, &s.record,
+                            &s.infinite_resources, &s.fast_economy}) {
             if (c->enabled && Hit(c->box, e.button.x, e.button.y)) {
                 c->checked = !c->checked;
                 Click();
