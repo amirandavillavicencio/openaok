@@ -74,7 +74,7 @@ enum class VictoryKind : uint8_t { Standard = 0, Conquest = 1, TimeLimit = 2, Sc
 // The population limits the game setup offers: 25 to 200 in steps of 25,
 // then on to 500 in 50s and to 1000 in 100s.
 constexpr int kPopulationLimits[] = {25,  50,  75,  100, 125, 150, 175, 200, 250, 300,
-                                     350, 400, 450, 500, 600, 700, 800, 900, 1000};
+                                     350, 400, 450, 500, 600, 700, 800, 900, 1000, 2000, 5000, 10000};
 constexpr int kPopulationChoices = static_cast<int>(sizeof(kPopulationLimits) / sizeof(kPopulationLimits[0]));
 
 struct GameSetup {
