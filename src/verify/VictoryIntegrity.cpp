@@ -3,6 +3,9 @@
 #include "core/ConfigManager.h"
 #include "ecs/Simulation.h"
 #include "ecs/Victory.h"
+#include "ecs/Score.h"
+#include "ecs/Diplomacy.h"
+#include "save/Save.h"
 #include "ecs/components/Identity.h"
 #include "ecs/components/Owner.h"
 #include "ecs/components/Relic.h"
@@ -15,6 +18,51 @@ bool CheckVictoryIntegrity() {
         std::printf("[VictoryIntegrity] %s=%s\n", name, pass ? "ok" : "FAIL");
         ok &= pass;
     };
+    {
+        auto setup = Core::DefaultSetup();
+        setup.victory = Core::VictoryKind::Score;
+        setup.victory_score = 100000;
+        ECS::Simulation sim;
+        sim.Init(setup);
+        sim.GetRegistry().ctx().get<ECS::Score::Table>().sheets[1].total = 100001;
+        sim.Update(16);
+        expect(!ECS::Victory::Read(sim.GetRegistry())->over, "previous-tick-score-cannot-win");
+    }
+    {
+        auto setup = Core::DefaultSetup();
+        setup.players[3] = {true, 3, 0, false};
+        setup.lock_teams = false;
+        ECS::Simulation sim;
+        sim.Init(setup);
+        auto& reg = sim.GetRegistry();
+        ECS::Victory::Resign(reg, sim.GetGrid(), 2);
+        sim.Update(1000);
+        expect(!ECS::Victory::Read(reg)->over, "one-resignation-leaves-other-enemy");
+        ECS::Diplomacy::SetStance(reg, 1, 3, ECS::Diplomacy::Stance::Ally);
+        ECS::Diplomacy::SetAlliedVictory(reg, 1, true);
+        sim.Update(1000);
+        expect(!ECS::Victory::Read(reg)->over, "one-way-alliance-no-win");
+        ECS::Diplomacy::SetStance(reg, 3, 1, ECS::Diplomacy::Stance::Ally);
+        ECS::Diplomacy::SetAlliedVictory(reg, 3, true);
+        sim.Update(1000);
+        expect(ECS::Victory::Read(reg)->Won(1) && ECS::Victory::Read(reg)->Won(3) &&
+               !ECS::Victory::Read(reg)->Won(2), "mutual-allied-surviving-side-wins");
+    }
+    {
+        ECS::Simulation sim;
+        sim.Init();
+        auto& reg = sim.GetRegistry();
+        ECS::Victory::Win(reg, 1);
+        ECS::Victory::Setup(reg, sim.Setup());
+        expect(!ECS::Victory::Read(reg)->over && ECS::Victory::Read(reg)->winners == 0, "reset-clears-terminal-state");
+        std::vector<uint8_t> bytes;
+        std::string error;
+        expect(Save::Write(sim, bytes) && Save::Read(sim, bytes, &error), "ongoing-save-restore");
+        sim.Update(16);
+        expect(!ECS::Victory::Read(sim.GetRegistry())->over, "restored-ongoing-game-continues");
+        ECS::Victory::Declare(sim.GetRegistry(), static_cast<uint16_t>((1u << 2) | (1u << 8)));
+        expect(ECS::Victory::Read(sim.GetRegistry())->Won(2) && !ECS::Victory::Read(sim.GetRegistry())->Won(8), "mixed-scenario-mask-valid-winner-only");
+    }
     for (Core::PlayerId invalid : {Core::PlayerId(0), Core::PlayerId(8)}) {
         ECS::Simulation sim;
         sim.Init();

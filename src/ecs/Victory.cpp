@@ -228,11 +228,11 @@ Core::PlayerId RelicHolder(entt::registry& registry, const State& state) {
     if (held.empty()) return 0;
     // Authoritative count: cached totals must never authorize a terminal
     // decision after creation, destruction, load, or scenario replacement.
-        int total = 0;
-        auto relics = registry.view<const Components::Identity>();
-        for (auto e : relics) {
-            if (relics.get<const Components::Identity>(e).unit_id == state.relic_id) ++total;
-        }
+    int total = 0;
+    auto relics = registry.view<const Components::Identity>();
+    for (auto e : relics) {
+        if (relics.get<const Components::Identity>(e).unit_id == state.relic_id) ++total;
+    }
     return static_cast<int>(held.size()) == total ? holder : 0;
 }
 

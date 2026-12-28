@@ -147,6 +147,11 @@ void SpawnStartingUnits(entt::registry& registry, Physics::Grid& grid,
 
 void Simulation::Init(const Core::GameSetup& game) {
     setup = game;
+    // Save::Read and editor/restart callers may reuse this Simulation. A new
+    // world must not inherit entities, contexts, subscriptions or its clock.
+    registry = entt::registry{};
+    player_starts.clear();
+    current_tick = 0;
     // A random map game's computer players take the colours nobody chose; a
     // scenario's seats keep the file's.
     if (setup.scenario.empty()) Core::SettleColours(setup);
