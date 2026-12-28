@@ -1991,7 +1991,31 @@ int main(int argc, char* argv[]) {
                 std::cerr << "[App] Not a recorded game: " << launch.play_path << std::endl;
             }
         }
-        RunGame(window, renderer, launch.setup, session, launch, play);
+        if (std::getenv("AOE_STARTUP_MATRIX") != nullptr) {
+            // Exercise world replacement with the same renderer and graphic cache.
+            // Resources stay local; only logs may be published.
+            launch.screenshot_after_frames = 120;
+            for (int size : {120, 200, 240, 512, 1024}) {
+                for (int mode = 0; mode < 3; ++mode) {
+                    auto setup = Core::DefaultSetup();
+                    setup.map_size = size;
+                    setup.map_script = "Fortress";
+                    setup.population_limit = 10000;
+                    setup.regicide = mode == 2;
+                    setup.death_match = mode == 1;
+                    if (setup.death_match) setup.resources = Core::StartingResources::DeathMatch;
+                    for (int p = 1; p <= 4; ++p) {
+                        setup.players[p] = Core::PlayerSetup{true, p * 3, 0, p != 1};
+                    }
+                    launch.screenshot_path = "startup-" + std::to_string(size) + "-" + std::to_string(mode) + ".bmp";
+                    std::cout << "[StartupCheck] begin size=" << size << " mode=" << mode << std::endl;
+                    RunGame(window, renderer, setup, session, launch, play);
+                    std::cout << "[StartupCheck] passed size=" << size << " mode=" << mode << std::endl;
+                }
+            }
+        } else {
+            RunGame(window, renderer, launch.setup, session, launch, play);
+        }
     } else {
         // The menus, and the games they start, until the player quits.
         if (!launch.menu.empty()) {
