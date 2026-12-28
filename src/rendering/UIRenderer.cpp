@@ -1237,9 +1237,14 @@ void UIRenderer::DrawMinimapIn(ECS::Simulation& sim, Renderer& renderer, SDL_Ren
     static int cached_h = 0;
     static uint32_t cached_revision = 0;
     static uint32_t cached_game = 0;
+    static uint32_t terrain_drawn = 0;
+    const uint32_t now_ticks = SDL_GetTicks();
     const uint32_t revision = grid.TerrainRevision();
-    if (!minimap_tex || cached_w != tex_w || cached_h != tex_h || cached_revision != revision ||
-        cached_game != g_game) {
+    const bool must_redraw_terrain = !minimap_tex || cached_w != tex_w || cached_h != tex_h ||
+                                     cached_game != g_game;
+    const bool rev_dirty = cached_revision != revision && (terrain_drawn == 0 || now_ticks - terrain_drawn > 250);
+    if (must_redraw_terrain || rev_dirty) {
+        terrain_drawn = now_ticks == 0 ? 1 : now_ticks;
         cached_game = g_game;
         if (minimap_tex && (cached_w != tex_w || cached_h != tex_h)) {
             SDL_DestroyTexture(minimap_tex);
@@ -1369,43 +1374,86 @@ void UIRenderer::DrawMinimapIn(ECS::Simulation& sim, Renderer& renderer, SDL_Ren
     // fighting, or only the economy's buildings and traders.
     const int mode = HudState().minimap_mode;
 
-    // The map's own contents first, so a unit standing on a gold mine is the
-    // one you see. Each carries the colour the unit table gives it -- gold a
-    // dull brown, stone grey, game and forage the same yellow-green -- and
-    // anything left off the minimap has no marker at all.
+    // The map's own contents first, cached onto an offscreen texture refreshed
+    // twice a second so 512x512 / 1024x1024 maps with 200k+ trees and mines do
+    // not iterate every MinimapMarker on every rendered frame.
     if (mode != 1) {
-        auto markers = registry.view<ECS::Components::Transform,
-                                     ECS::Components::MinimapMarker>();
-        for (auto entity : markers) {
-            if (!ECS::Vision::Shows(registry, LocalViewer(), entity)) continue;
-            const HAL::PaletteColor colour = graphics.GetPaletteColor(
-                markers.get<ECS::Components::MinimapMarker>(entity).palette_index);
-            dot_at(colour, markers.get<ECS::Components::Transform>(entity), 2);
+        static SDL_Texture* markers_tex = nullptr;
+        static int markers_w = 0;
+        static int markers_h = 0;
+        static uint32_t markers_drawn = 0;
+        static uint32_t markers_game = 0;
+        static Core::PlayerId markers_viewer = 255;
+        if (!markers_tex || markers_w != tex_w || markers_h != tex_h) {
+            if (markers_tex) SDL_DestroyTexture(markers_tex);
+            markers_tex = SDL_CreateTexture(sdl_r, SDL_PIXELFORMAT_RGBA8888,
+                                            SDL_TEXTUREACCESS_TARGET, tex_w, tex_h);
+            if (markers_tex) SDL_SetTextureBlendMode(markers_tex, SDL_BLENDMODE_BLEND);
+            markers_w = tex_w;
+            markers_h = tex_h;
+            markers_drawn = 0;
         }
+        if (markers_game != g_game || markers_viewer != LocalViewer()) {
+            markers_game = g_game;
+            markers_viewer = LocalViewer();
+            markers_drawn = 0;
+        }
+        if (markers_tex && (markers_drawn == 0 || now_ticks - markers_drawn > 500)) {
+            markers_drawn = now_ticks == 0 ? 1 : now_ticks;
+            SDL_Texture* prev = SDL_GetRenderTarget(sdl_r);
+            SDL_SetRenderTarget(sdl_r, markers_tex);
+            SDL_SetRenderDrawColor(sdl_r, 0, 0, 0, 0);
+            SDL_RenderClear(sdl_r);
+            const SDL_FRect local = {0.0f, 0.0f, well.w, well.h};
+            FillBatch m_dots(sdl_r);
+            auto markers = registry.view<ECS::Components::Transform,
+                                         ECS::Components::MinimapMarker>();
+            for (auto entity : markers) {
+                if (!ECS::Vision::Shows(registry, LocalViewer(), entity)) continue;
+                const HAL::PaletteColor colour = graphics.GetPaletteColor(
+                    markers.get<ECS::Components::MinimapMarker>(entity).palette_index);
+                const auto& tf = markers.get<ECS::Components::Transform>(entity);
+                const SDL_FPoint p = MinimapProject(local, tf.position.x.ToFloat(), tf.position.y.ToFloat(),
+                                                    grid.GetWidth(), grid.GetHeight());
+                m_dots.Add(colour.r, colour.g, colour.b, 255,
+                           {static_cast<float>(static_cast<int>(std::floor(p.x)) - 1),
+                            static_cast<float>(static_cast<int>(std::floor(p.y)) - 1), 2.0f, 2.0f});
+            }
+            m_dots.Flush();
+            SDL_SetRenderTarget(sdl_r, prev);
+        }
+        if (markers_tex) SDL_RenderCopyF(sdl_r, markers_tex, nullptr, &well);
     }
 
     // The notices -- an attack, a flare, a unit trained -- go over the map's
     // own objects and under the players'.
-    dots.Flush();
     Alerts::Draw(sdl_r, well, grid.GetWidth(), grid.GetHeight());
 
-    // Then units and buildings, in their owner's colour: a unit a dot, a
-    // building a square its footprint's size.
+    // Then units and buildings, bucketed per player so every player's army
+    // draws in a single batched SDL_RenderFillRectsF call instead of flushing
+    // on every interleaved entity color change.
+    static std::vector<SDL_FRect> per_player_dots[Core::kMaxPlayers];
+    for (int p = 0; p < Core::kMaxPlayers; ++p) per_player_dots[p].clear();
+    auto push_player_dot = [&](int player, const ECS::Components::Transform& transform, int size) {
+        if (player <= 0 || player >= Core::kMaxPlayers) return;
+        const SDL_FPoint p = MinimapProject(well,
+                                            transform.position.x.ToFloat(),
+                                            transform.position.y.ToFloat(),
+                                            grid.GetWidth(), grid.GetHeight());
+        per_player_dots[player].push_back({static_cast<float>(static_cast<int>(std::floor(p.x)) - size / 2),
+                                           static_cast<float>(static_cast<int>(std::floor(p.y)) - size / 2),
+                                           static_cast<float>(size), static_cast<float>(size)});
+    };
     auto owned = registry.view<ECS::Components::Transform, ECS::Components::Owner>();
     for (auto entity : owned) {
         const int player = owned.get<ECS::Components::Owner>(entity).player_id;
-        if (player == Core::PLAYER_GAIA || !OnMinimap(registry, entity)) continue;
+        if (player == Core::PLAYER_GAIA || player >= Core::kMaxPlayers || !OnMinimap(registry, entity)) continue;
         if (!ECS::Vision::Shows(registry, LocalViewer(), entity)) continue;
         const bool building = registry.all_of<ECS::Components::Building>(entity);
         const bool worker = registry.all_of<ECS::Components::Worker>(entity);
         if (mode == 1 && (building || worker)) continue;
         if (mode == 2 && !building && !worker) continue;
-
-        // The pure player colour, not the mid-ramp shade a unit's body is
-        // painted with.
-        const HAL::PaletteColor colour = graphics.GetPaletteColor(
-            static_cast<size_t>(Core::ConfigManager::Get().PlayerMinimapColour(player)));
-        dot_at(colour, owned.get<ECS::Components::Transform>(entity), dot_size(entity));
+        push_player_dot(player, owned.get<ECS::Components::Transform>(entity), dot_size(entity));
     }
     // The buildings the viewer keeps pictures of in the fog, in the colour of
     // whose they were.
@@ -1414,14 +1462,19 @@ void UIRenderer::DrawMinimapIn(ECS::Simulation& sim, Renderer& renderer, SDL_Ren
         for (auto entity : pictures) {
             const auto& picture = pictures.get<ECS::Components::Doppelganger>(entity);
             if (!picture.marked || picture.player != LocalViewer() || picture.colour == Core::PLAYER_GAIA) continue;
-            const HAL::PaletteColor colour = graphics.GetPaletteColor(
-                static_cast<size_t>(Core::ConfigManager::Get().PlayerMinimapColour(picture.colour)));
             const auto* info = Core::ConfigManager::Get().GetUnitInterface(picture.unit_id);
             const int footprint = info != nullptr && info->footprint > 0 ? info->footprint : 1;
-            dot_at(colour, ECS::Components::Transform{picture.origin, picture.origin}, std::max(3, footprint * 2));
+            push_player_dot(picture.colour, ECS::Components::Transform{picture.origin, picture.origin},
+                            std::max(3, footprint * 2));
         }
     }
-    dots.Flush();
+    for (int p = 1; p < Core::kMaxPlayers; ++p) {
+        if (per_player_dots[p].empty()) continue;
+        const HAL::PaletteColor colour = graphics.GetPaletteColor(
+            static_cast<size_t>(Core::ConfigManager::Get().PlayerMinimapColour(p)));
+        SDL_SetRenderDrawColor(sdl_r, colour.r, colour.g, colour.b, 255);
+        SDL_RenderFillRectsF(sdl_r, per_player_dots[p].data(), static_cast<int>(per_player_dots[p].size()));
+    }
 
     // What is selected, drawn again in white over everything else, and a
     // selected Town Center's, Dock's or barracks' gather point as a small
@@ -1430,10 +1483,13 @@ void UIRenderer::DrawMinimapIn(ECS::Simulation& sim, Renderer& renderer, SDL_Ren
     {
         const HAL::PaletteColor white = graphics.GetPaletteColor(0xff);
         SDL_SetRenderDrawColor(sdl_r, white.r, white.g, white.b, 255);
-        auto selected = registry.view<ECS::Components::Transform, ECS::Components::Selectable>();
-        for (auto entity : selected) {
-            if (!selected.get<ECS::Components::Selectable>(entity).is_selected) continue;
-            dot_at(white, selected.get<ECS::Components::Transform>(entity), dot_size(entity));
+        bool any_owned = false;
+        auto sel_owned = registry.view<ECS::Components::Transform, ECS::Components::Selectable,
+                                       ECS::Components::Owner>();
+        for (auto entity : sel_owned) {
+            if (!sel_owned.get<ECS::Components::Selectable>(entity).is_selected) continue;
+            any_owned = true;
+            dot_at(white, sel_owned.get<ECS::Components::Transform>(entity), dot_size(entity));
             const auto* rally = registry.try_get<ECS::Components::RallyPoint>(entity);
             const auto* identity = registry.try_get<ECS::Components::Identity>(entity);
             if (rally == nullptr || identity == nullptr) continue;
@@ -1445,6 +1501,16 @@ void UIRenderer::DrawMinimapIn(ECS::Simulation& sim, Renderer& renderer, SDL_Ren
             const int y = static_cast<int>(std::floor(p.y));
             SDL_RenderDrawLine(sdl_r, x - 2, y - 2, x + 2, y + 2);
             SDL_RenderDrawLine(sdl_r, x - 2, y + 2, x + 2, y - 2);
+        }
+        // Only fall back to scanning unowned map objects (trees/mines) if no
+        // owned unit or building is selected.
+        if (!any_owned) {
+            auto selected = registry.view<ECS::Components::Transform, ECS::Components::Selectable>();
+            for (auto entity : selected) {
+                if (!selected.get<ECS::Components::Selectable>(entity).is_selected) continue;
+                dot_at(white, selected.get<ECS::Components::Transform>(entity), dot_size(entity));
+                break;
+            }
         }
         dots.Flush();
     }

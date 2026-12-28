@@ -609,7 +609,12 @@ void EntityRenderer::DrawGroundLevel(ECS::Simulation& sim, Renderer& renderer, S
             const float slack_y = 2.0f * kMostArtOffset * (Core::IsometricMath::TILE_HEIGHT / 2.0f);
             const float px = (lx - ly) * (Core::IsometricMath::TILE_WIDTH / 2.0f) - cx;
             const float py = (lx + ly) * (Core::IsometricMath::TILE_HEIGHT / 2.0f) - cy;
-            if (px + slack_x < cull_min_x || px - slack_x > cull_max_x || py + slack_y < cull_min_y) return;
+            // Elevation only lifts a sprite up (reduces sy), never pushes it down;
+            // allow generous headroom for max hill height when rejecting below.
+            if (px + slack_x < cull_min_x || px - slack_x > cull_max_x ||
+                py + slack_y < cull_min_y || py - slack_y - 320.0f > cull_max_y) {
+                return;
+            }
         }
         // A building stands about its footprint's middle, its art, outline
         // and health bar alike.
@@ -1179,6 +1184,14 @@ void EntityRenderer::DrawStanding(Renderer& renderer, SDL_Renderer* sdl_r) {
     // wide enough that no sprite could still reach back over it.
     constexpr float kOccluderHeight = 64.0f;   // taller than one tile
     constexpr float kDepthWindow = 12.0f;      // tiles ahead worth testing
+    // Pre-collect tall occluder indices once so armies of thousands of short
+    // soldiers do not scan one another inside the depth window.
+    static std::vector<size_t> occluders;
+    occluders.clear();
+    for (size_t j = 0; j < entries.size(); ++j) {
+        const RenderEntry& o = entries[j];
+        if (o.tex_ptr && !o.ground && o.dest.h > kOccluderHeight) occluders.push_back(j);
+    }
     for (size_t i = 0; i < entries.size(); ++i) {
         RenderEntry& e = entries[i];
         if (!e.outline_tex) continue;
@@ -1187,16 +1200,13 @@ void EntityRenderer::DrawStanding(Renderer& renderer, SDL_Renderer* sdl_r) {
             continue;
         }
         bool covered = false;
-        // Points down the middle of the unit: head, chest and feet. It counts
-        // as hidden only where the occluder's own art is opaque at one of them
-        // -- a tree's bounding box reaches far past its leaves.
         const float mid_x = e.dest.x + e.dest.w * 0.5f;
         const float probe_y[3] = {e.dest.y + e.dest.h * 0.25f, e.dest.y + e.dest.h * 0.5f,
                                   e.dest.y + e.dest.h * 0.85f};
-        for (size_t j = i + 1; j < entries.size() && !covered; ++j) {
-            const RenderEntry& o = entries[j];
+        auto it = std::upper_bound(occluders.begin(), occluders.end(), i);
+        for (; it != occluders.end() && !covered; ++it) {
+            const RenderEntry& o = entries[*it];
             if (o.depth - e.depth > kDepthWindow) break;
-            if (!o.tex_ptr || o.ground || o.dest.h <= kOccluderHeight) continue;
             const bool boxes = e.dest.x < o.dest.x + o.dest.w && o.dest.x < e.dest.x + e.dest.w
                             && e.dest.y < o.dest.y + o.dest.h && o.dest.y < e.dest.y + e.dest.h;
             if (!boxes) continue;
@@ -1214,11 +1224,15 @@ void EntityRenderer::DrawStanding(Renderer& renderer, SDL_Renderer* sdl_r) {
         if (!covered) e.outline_tex = nullptr;
     }
 
+    // Selection rings lie on the ground beneath all standing sprites: drawing
+    // them in one pass before the standing sprites keeps SDL2's sprite batches
+    // unbroken even when thousands of units are selected at once.
+    for (const auto& e : entries) {
+        if (e.ground || e.mark < 0) continue;
+        DrawOutline(sdl_r, marks[static_cast<size_t>(e.mark)], RingPoints());
+    }
     for (const auto& e : entries) {
         if (e.ground) continue;
-        // The outline lies on the ground under its own sprite, so whatever
-        // stands in front of it -- the unit itself included -- covers it.
-        if (e.mark >= 0) DrawOutline(sdl_r, marks[static_cast<size_t>(e.mark)], RingPoints());
         DrawSprite(sdl_r, e);
     }
 
@@ -1257,9 +1271,12 @@ void EntityRenderer::DrawStanding(Renderer& renderer, SDL_Renderer* sdl_r) {
     // order, wiped again wherever something seen is drawn in front of it.
     size_t first = entries.size();
     SDL_FRect box{0, 0, 0, 0};
+    static std::vector<SDL_FRect> fog_boxes;
+    fog_boxes.clear();
     for (size_t i = 0; i < entries.size(); ++i) {
         const RenderEntry& e = entries[i];
         if (!e.fogged || e.ground || !e.tex_ptr) continue;
+        if (fog_boxes.size() < 64) fog_boxes.push_back(e.dest);
         if (first == entries.size()) {
             first = i;
             box = e.dest;
@@ -1273,13 +1290,27 @@ void EntityRenderer::DrawStanding(Renderer& renderer, SDL_Renderer* sdl_r) {
         }
     }
     if (first < entries.size() && FogRenderer::BeginObjects(renderer, sdl_r)) {
+        const bool exact_boxes = fog_boxes.size() < 64;
         for (size_t i = first; i < entries.size(); ++i) {
             const RenderEntry& e = entries[i];
             if (e.ground || !e.tex_ptr) continue;
             const bool wipe = !e.fogged;
-            if (wipe && (e.dest.x >= box.x + box.w || e.dest.x + e.dest.w <= box.x ||
-                         e.dest.y >= box.y + box.h || e.dest.y + e.dest.h <= box.y)) {
-                continue;
+            if (wipe) {
+                if (e.dest.x >= box.x + box.w || e.dest.x + e.dest.w <= box.x ||
+                    e.dest.y >= box.y + box.h || e.dest.y + e.dest.h <= box.y) {
+                    continue;
+                }
+                if (exact_boxes) {
+                    bool hits = false;
+                    for (const SDL_FRect& fb : fog_boxes) {
+                        if (e.dest.x < fb.x + fb.w && e.dest.x + e.dest.w > fb.x &&
+                            e.dest.y < fb.y + fb.h && e.dest.y + e.dest.h > fb.y) {
+                            hits = true;
+                            break;
+                        }
+                    }
+                    if (!hits) continue;
+                }
             }
             DrawInto(sdl_r, static_cast<SDL_Texture*>(e.tex_ptr), e, wipe);
         }

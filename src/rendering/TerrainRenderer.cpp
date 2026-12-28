@@ -633,8 +633,10 @@ bool ReadyOverview(SDL_Renderer* sdl_r, const Physics::Grid& grid) {
     const float high = bottom.y + static_cast<float>(bottom.h) - top.y;
     SDL_RendererInfo info{};
     SDL_GetRendererInfo(sdl_r, &info);
-    const int most_w = info.max_texture_width > 0 ? info.max_texture_width : 4096;
-    const int most_h = info.max_texture_height > 0 ? info.max_texture_height : 4096;
+    // Cap the low-res overview texture to 4096x2048 so giant 1024x1024 maps
+    // stay under ~32 MB VRAM instead of allocating a 300+ MB render target.
+    const int most_w = std::min(info.max_texture_width > 0 ? info.max_texture_width : 4096, 4096);
+    const int most_h = std::min(info.max_texture_height > 0 ? info.max_texture_height : 4096, 2048);
     while (std::ceil(wide / static_cast<float>(o.shrink)) > static_cast<float>(most_w) ||
            std::ceil(high / static_cast<float>(o.shrink)) > static_cast<float>(most_h)) {
         o.shrink *= 2;
@@ -790,11 +792,36 @@ void TerrainRenderer::DrawTerrain(ECS::Simulation& sim, Renderer& renderer, SDL_
         int cx, cy;
         bool seen;
     };
+    // Clamp candidate chunks to the viewport's four corners in world tiles so
+    // giant maps (512x512 / 1024x1024) test only visible chunks (~40-100)
+    // instead of iterating all 16,384 chunks every frame.
+    const float corners[4][2] = {
+        {vis_x0, vis_y0},
+        {vis_x1, vis_y0},
+        {vis_x0, vis_y1 + kHeadroomPx},
+        {vis_x1, vis_y1 + kHeadroomPx},
+    };
+    int min_cx = chunks_x - 1, max_cx = 0;
+    int min_cy = chunks_y - 1, max_cy = 0;
+    for (const auto& c : corners) {
+        const auto tile = Core::IsometricMath::ScreenToWorld(c[0], c[1]);
+        const int tx = static_cast<int>(std::floor(tile.first));
+        const int ty = static_cast<int>(std::floor(tile.second));
+        min_cx = std::min(min_cx, tx / CHUNK_SIZE - 2);
+        max_cx = std::max(max_cx, tx / CHUNK_SIZE + 2);
+        min_cy = std::min(min_cy, ty / CHUNK_SIZE - 2);
+        max_cy = std::max(max_cy, ty / CHUNK_SIZE + 2);
+    }
+    min_cx = std::clamp(min_cx, 0, std::max(0, chunks_x - 1));
+    max_cx = std::clamp(max_cx, 0, std::max(0, chunks_x - 1));
+    min_cy = std::clamp(min_cy, 0, std::max(0, chunks_y - 1));
+    max_cy = std::clamp(max_cy, 0, std::max(0, chunks_y - 1));
+
     static std::vector<Spot> spots;
     spots.clear();
     int in_sight = 0, missing = 0;
-    for (int cy = 0; cy < chunks_y; ++cy) {
-        for (int cx = 0; cx < chunks_x; ++cx) {
+    for (int cy = min_cy; cy <= max_cy; ++cy) {
+        for (int cx = min_cx; cx <= max_cx; ++cx) {
             const SDL_FRect b = chunk_bounds(cx, cy);
             if (b.x + b.w < vis_x0 || b.x > vis_x1 || b.y + b.h < vis_y0 || b.y > vis_y1) {
                 continue;
@@ -863,11 +890,15 @@ void TerrainRenderer::DrawTerrain(ECS::Simulation& sim, Renderer& renderer, SDL_
         if (spent >= bake_budget) break;
         if (bake(cx, cy) != chunks.end()) ++in_view;
     }
-    // What is left of the budget fills in the overview.
+    // What is left of the budget fills in the overview. On giant maps
+    // (>1024 chunks), cap background overview baking to 1 chunk per frame so
+    // steady-state frame times stay smooth.
     if (overview) {
         Overview& o = g_overview;
         const size_t count = o.drawn.size();
-        for (size_t looked = 0; looked < count && spent < bake_budget; ++looked) {
+        const int max_bg = count > 1024 ? 1 : 64;
+        int baked_bg = 0;
+        for (size_t looked = 0; looked < count && spent < bake_budget && baked_bg < max_bg; ++looked) {
             const size_t i = o.next;
             o.next = (o.next + 1) % count;
             if (o.drawn[i]) continue;
@@ -876,6 +907,7 @@ void TerrainRenderer::DrawTerrain(ECS::Simulation& sim, Renderer& renderer, SDL_
                              static_cast<int>(i / static_cast<size_t>(o.across)));
             spent += SDL_GetPerformanceCounter() - start;
             o.drawn[i] = 1;
+            ++baked_bg;
         }
     }
 
