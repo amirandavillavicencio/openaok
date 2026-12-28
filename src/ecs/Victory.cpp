@@ -401,7 +401,7 @@ void Setup(entt::registry& registry, const Core::GameSetup& setup) {
     auto& cfg = Core::ConfigManager::Get();
     state.wonder_id = cfg.GetUnitIdByName("WNDR");
     state.relic_id = cfg.GetUnitIdByName("RELIC");
-    state.king_id = cfg.GetUnitIdByName("KINGX");
+    state.king_id = cfg.GetUnitIdByName(setup.regicide_king);
     // A lobby's time limit or score; a scenario's goal replaces it (SetGoal).
     state.goal.time = setup.victory_time;
     state.goal.score = setup.victory_score;

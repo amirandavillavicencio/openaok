@@ -139,6 +139,12 @@ void SpawnStartingUnits(entt::registry& registry, Physics::Grid& grid,
         Components::Vector2D at{};
         if (Buildings::Doorstep(registry, grid, tc, at)) {
             Units::Spawn(registry, cfg.GetUnitIdByName(setup.regicide_king), player, at);
+        } else {
+            // A blocked doorstep must not silently omit this player's King
+            // and turn an incomplete start into an automatic elimination.
+            const auto king = Units::Spawn(registry, cfg.GetUnitIdByName(setup.regicide_king), player,
+                registry.get<Components::Transform>(tc).position);
+            if (king != entt::null) Garrisons::PutInside(registry, king, tc);
         }
     }
 }
