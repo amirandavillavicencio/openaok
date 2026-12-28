@@ -64,16 +64,25 @@ Figures Read(const RMSCommand& command) {
     return f;
 }
 
+// Scratch buffers owned by Generate() so giant-map connection searches reuse
+// memory across player pairs and release it once map generation finishes.
+struct WayScratch {
+    std::vector<int64_t> spent;
+    std::vector<int> back;
+    std::vector<int> reach;
+};
+
 // The cheapest way from `from` to `to`, eight ways a step, each tile entered
 // costing its terrain's figure; the tiles in order from `from`, or none when
 // there is no way. Ties go to the lower tile index, so the way is the same on
 // every machine.
-std::vector<int> Way(const Physics::Grid& grid, const Figures& f, std::pair<int, int> from, std::pair<int, int> to) {
+std::vector<int> Way(const Physics::Grid& grid, const Figures& f, std::pair<int, int> from, std::pair<int, int> to,
+                     WayScratch& scratch) {
     const int w = grid.GetWidth(), h = grid.GetHeight();
     if (!grid.InBounds(from.first, from.second) || !grid.InBounds(to.first, to.second)) return {};
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
-    static std::vector<int64_t> spent;
-    static std::vector<int> back;
+    auto& spent = scratch.spent;
+    auto& back = scratch.back;
     spent.assign(n, INT64_MAX);
     back.assign(n, -1);
     using Open = std::pair<int64_t, int>;
@@ -132,12 +141,12 @@ std::vector<int> Way(const Physics::Grid& grid, const Figures& f, std::pair<int,
 // terrain there asks, the ground the script replaces is replaced. Tiles that
 // lost their tree are marked in `cleared`.
 void Lay(Physics::Grid& grid, const Figures& f, const std::vector<int>& way, Random& rng,
-         std::vector<uint8_t>& cleared) {
+         std::vector<uint8_t>& cleared, WayScratch& scratch) {
     const int w = grid.GetWidth();
     const auto& cfg = ConfigManager::Get();
     // Each tile's reach from its terrain before any of the way is laid, so a
     // forest cut back by the tile before keeps its own width.
-    static std::vector<int> reach;
+    auto& reach = scratch.reach;
     reach.clear();
     for (int at : way) {
         const size_t t = Index(grid.GetTile(at % w, at / w).terrain);
@@ -173,6 +182,7 @@ void Generate(Physics::Grid& grid, entt::registry& registry, const RMSSection& s
     const int w = grid.GetWidth();
     Random rng((static_cast<uint64_t>(seed) ^ 0xC0EC7105ull) | 1u);
     std::vector<uint8_t> cleared(static_cast<size_t>(w) * static_cast<size_t>(grid.GetHeight()), 0);
+    WayScratch scratch;
     for (const RMSCommand& command : section.commands) {
         const bool all = command.name == "create_connect_all_players_land";
         const bool team = command.name == "create_connect_teams_lands";
@@ -185,7 +195,7 @@ void Generate(Physics::Grid& grid, entt::registry& registry, const RMSSection& s
                     const int tb = b < teams.size() ? static_cast<int>(teams[b]) : 0;
                     if (ta == 0 || ta != tb) continue;
                 }
-                Lay(grid, f, Way(grid, f, starts[a], starts[b]), rng, cleared);
+                Lay(grid, f, Way(grid, f, starts[a], starts[b], scratch), rng, cleared, scratch);
             }
         }
     }

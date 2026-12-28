@@ -1075,7 +1075,7 @@ void Generate(State& s) {
                 const auto& tile = grid.GetTile(gx, gy);
                 const int dat = cfg.GetTerrainArt(tile.terrain).dat_id;
                 s.doc.terrain[Index(s.doc, x, y)] = static_cast<uint8_t>(dat >= 0 ? dat : 0);
-                s.doc.elevation[Index(s.doc, x, y)] = static_cast<uint8_t>(std::clamp(tile.elevation, 0, 7));
+                s.doc.elevation[Index(s.doc, x, y)] = static_cast<uint8_t>(std::clamp<int>(tile.elevation, 0, 7));
             }
         }
         for (auto& player : s.doc.players) player.units.clear();

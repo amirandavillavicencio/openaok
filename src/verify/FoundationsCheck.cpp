@@ -261,25 +261,25 @@ bool CheckFoundations() {
         if (!Open(sim, hx, hy, 34, 5, gx, gy)) {
             verdict = "no open ground for the hill rules";
         } else {
-            auto level = [&](int x, int y) -> int& { return grid.GetTileMut(x, y).elevation; };
-            const int base = level(gx, gy);
+            auto level = [&](int x, int y) -> int8_t& { return grid.GetTileMut(x, y).elevation; };
+            const int8_t base = level(gx, gy);
             for (int y = gy - 5; y <= gy + 5; ++y) {
                 for (int x = gx - 5; x <= gx + 5; ++x) level(x, y) = base;
             }
             const auto f = ECS::Buildings::FootprintOf(barracks);
             const int bx0 = gx + f.x.low, by0 = gy + f.y.low, bx1 = gx + f.x.high, by1 = gy + f.y.high;
-            level(bx0, by0) = base + 2;
-            level(bx0 + 1, by0) = base + 1;
-            level(bx0, by0 + 1) = base + 1;
+            level(bx0, by0) = static_cast<int8_t>(base + 2);
+            level(bx0 + 1, by0) = static_cast<int8_t>(base + 1);
+            level(bx0, by0 + 1) = static_cast<int8_t>(base + 1);
             const bool back = ECS::Buildings::CanPlace(grid, barracks, gx, gy);
-            level(bx1, by0) = base + 2;
+            level(bx1, by0) = static_cast<int8_t>(base + 2);
             const bool front = ECS::Buildings::CanPlace(grid, barracks, gx, gy);
             for (int y = by0; y <= by1; ++y) {
                 for (int x = bx0; x <= bx1; ++x) level(x, y) = base;
             }
             const auto t = ECS::Buildings::FootprintOf(town_center);
             const bool flat = ECS::Buildings::CanPlace(grid, town_center, gx, gy);
-            level(gx + t.x.high + 1, gy) = base + 1;
+            level(gx + t.x.high + 1, gy) = static_cast<int8_t>(base + 1);
             const bool beside = ECS::Buildings::CanPlace(grid, town_center, gx, gy);
             level(gx + t.x.high + 1, gy) = base;
             if (!back) verdict = "a Barracks was refused for its back corner, which the rule does not look at";

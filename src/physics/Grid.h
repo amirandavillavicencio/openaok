@@ -51,7 +51,7 @@ constexpr uint8_t kGateLocked = 0x80;
 // on it. They are stored apart because they change apart: a felled tree frees
 // its tile; a dock stands on water.
 struct Tile {
-    int elevation = 0;
+    int8_t elevation = 0;
     Core::TerrainType terrain = Core::TerrainType::Grass1;
     // The same for every other layer, a bit each (bit n: layer n). Land keeps
     // its own flag below, which the map generator writes directly.

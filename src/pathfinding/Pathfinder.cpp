@@ -67,14 +67,14 @@ struct Scratch {
         uint32_t seen = 0;       // generation stamp
         int32_t g_score = 0;
         int32_t came_from = -1;
+        // How many units stand on it, where `crowded` holds this search's
+        // generation.
+        uint32_t crowded = 0;
+        int16_t standing = 0;
         uint8_t closed = 0;
         // For the route search: 0 not yet asked, 1 open all round, 2 beside
         // closed ground.
         uint8_t beside = 0;
-        // How many units stand on it, where `crowded` holds this search's
-        // generation.
-        uint32_t crowded = 0;
-        int32_t standing = 0;
     };
     int width = 0;
     int height = 0;
@@ -261,8 +261,10 @@ void Measure(const Physics::Grid& grid, Physics::Layer layer, Landmarks& lm) {
     // tile of the layer's terrain.
     const int points[kLandmarks][2] = {{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1},
                                        {w / 2, 0}, {0, h / 2}, {w - 1, h / 2}, {w / 2, h - 1}};
-    static std::vector<int32_t> dist;
-    static std::vector<uint64_t> open;
+    // Temporary Dijkstra buffers: kept local to Measure() so 20-36 MB on
+    // 1024x1024 maps are returned to the OS as soon as landmarks are ready.
+    std::vector<int32_t> dist;
+    std::vector<uint64_t> open;
     static const int dx[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     static const int dy[8] = {-1, 1, 0, 0, -1, -1, 1, 1};
     auto passes = [&](int x, int y) {
@@ -901,9 +903,11 @@ ECS::Components::Path AStar::FindRoute(const Physics::Grid& grid, Vector2D from,
             sc.cells[tile].crowded = sc.generation;
             sc.cells[tile].standing = 0;
         }
-        ++sc.cells[tile].standing;
+        if (sc.cells[tile].standing < 32766) ++sc.cells[tile].standing;
     }
-    auto standing_on = [&](int32_t tile) { return sc.cells[tile].crowded == sc.generation ? sc.cells[tile].standing : 0; };
+    auto standing_on = [&](int32_t tile) -> int32_t {
+        return sc.cells[tile].crowded == sc.generation ? static_cast<int32_t>(sc.cells[tile].standing) : 0;
+    };
     // A big crowd the destination stands in -- an army gathered where this
     // one is going -- costs nothing to cross: there is no way round it to
     // look for, and on arriving the body stops against those it comes to.

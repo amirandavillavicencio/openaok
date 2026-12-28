@@ -178,6 +178,19 @@ void LayBeaches(Physics::Grid& grid) {
 // nor the one being laid. It keeps a sea's deep water off the coast (Baltic
 // lays its medium water a tile off every other ground and its deep water
 // three).
+std::vector<uint32_t>& ClumpClaimed() {
+    static std::vector<uint32_t> claimed;
+    return claimed;
+}
+uint32_t& ClumpStamp() {
+    static uint32_t stamp = 0;
+    return stamp;
+}
+void ReleaseClumpScratch() {
+    std::vector<uint32_t>().swap(ClumpClaimed());
+    ClumpStamp() = 0;
+}
+
 int GrowClump(Physics::Grid& grid, Random& rng, TerrainType target,
               TerrainType base, bool match_any_base,
               int seed_x, int seed_y, int budget,
@@ -186,8 +199,8 @@ int GrowClump(Physics::Grid& grid, Random& rng, TerrainType target,
     if (budget <= 0 || !grid.InBounds(seed_x, seed_y)) return 0;
 
     std::vector<std::pair<int, int>> frontier{{seed_x, seed_y}};
-    static std::vector<uint32_t> claimed;
-    static uint32_t stamp = 0;
+    auto& claimed = ClumpClaimed();
+    uint32_t& stamp = ClumpStamp();
     const size_t total = static_cast<size_t>(grid.GetWidth()) * static_cast<size_t>(grid.GetHeight());
     if (claimed.size() < total) claimed.assign(total, 0);
     if (++stamp == 0) {
@@ -903,6 +916,7 @@ std::vector<std::pair<int, int>> MapGenerator::GenerateFromScript(
 
     // Tiles were written directly; rebuild what is derived from them.
     grid.WalkabilityChanged();
+    ReleaseClumpScratch();
 
     std::cout << "[MapGenerator] Generated \"" << script.name << "\" for "
               << player_starts.size() << " players." << std::endl;

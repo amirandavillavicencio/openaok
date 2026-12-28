@@ -116,7 +116,7 @@ void Generate(Physics::Grid& grid, const RMSScript& script, uint32_t seed,
             for (int x = 0; x < width; ++x) {
                 const int level = std::min(top, distance[index(x, y)]);
                 Physics::Tile& tile = grid.GetTileMut(x, y);
-                tile.elevation = std::max(tile.elevation, level);
+                tile.elevation = static_cast<int8_t>(std::max<int>(tile.elevation, level));
             }
         }
     }
