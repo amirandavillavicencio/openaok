@@ -19,7 +19,7 @@ target_include_directories(dump_dat PRIVATE ${GENIEUTILS_DIR}/include)
 target_link_libraries(dump_dat PRIVATE genieutils)
 if(MINGW)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/dump_dat.rc")
-        set(DUMPDAT_RES "${CMAKE_CURRENT_BINARY_DIR}/dump_dat.res")
+        set(DUMPDAT_RES "${CMAKE_CURRENT_BINARY_DIR}/dump_dat.rc.obj")
         add_custom_command(
             OUTPUT "${DUMPDAT_RES}"
             COMMAND "${CMAKE_RC_COMPILER}"
@@ -31,6 +31,7 @@ if(MINGW)
                 "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/dump_dat.rc"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/OpenAoK.manifest"
             COMMENT "Compiling Windows PE metadata and manifest for dump_dat.exe")
+        set_source_files_properties("${DUMPDAT_RES}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
         target_sources(dump_dat PRIVATE "${DUMPDAT_RES}")
     endif()
     target_compile_options(dump_dat PRIVATE

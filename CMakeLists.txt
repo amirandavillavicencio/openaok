@@ -112,7 +112,7 @@ endif()
 if(WIN32)
     target_link_libraries(OpenAoK PRIVATE ws2_32)
     if(MINGW)
-        set(OPENAOK_RES "${CMAKE_CURRENT_BINARY_DIR}/OpenAoK.res")
+        set(OPENAOK_RES "${CMAKE_CURRENT_BINARY_DIR}/OpenAoK.rc.obj")
         add_custom_command(
             OUTPUT "${OPENAOK_RES}"
             COMMAND "${CMAKE_RC_COMPILER}"
@@ -124,6 +124,7 @@ if(WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/windows/OpenAoK.rc"
                 "${CMAKE_CURRENT_SOURCE_DIR}/windows/OpenAoK.manifest"
             COMMENT "Compiling Windows PE metadata and manifest for OpenAoK.exe")
+        set_source_files_properties("${OPENAOK_RES}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
         target_sources(OpenAoK PRIVATE "${OPENAOK_RES}")
         target_compile_options(OpenAoK PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-fstack-protector-strong>

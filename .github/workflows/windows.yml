@@ -51,6 +51,8 @@ jobs:
       - name: Build
         run: |
           windows/build.sh
+          x86_64-w64-mingw32-objdump -h windows/build/OpenAoK/build/OpenAoK.exe | grep -q '\.rsrc'
+          x86_64-w64-mingw32-objdump -h windows/build/OpenAoK/build/data-tools/dump_dat.exe | grep -q '\.rsrc'
           ccache -s
       - name: Publish SHA-256 checksums
         run: |
