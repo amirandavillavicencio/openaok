@@ -1013,7 +1013,9 @@ void WorkerSystem::Update(entt::registry& registry, Physics::Grid& grid, int32_t
                     if (!infinite_resources) resource.current_amount -= taken;
                     worker.carry_type = resource.type;
 
-                    if (resource.current_amount <= 0) {
+                    // An inexhaustible source never runs dry from gathering:
+                    // its amount is conserved above, and is not consulted.
+                    if (!infinite_resources && resource.current_amount <= 0) {
                         // Run dry: on to the next of the same nearby -- with
                         // room left in hand straight there, full by way of
                         // the drop site -- or home with the load and stand.
