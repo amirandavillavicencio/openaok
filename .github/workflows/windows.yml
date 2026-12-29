@@ -6,7 +6,7 @@ name: Windows
 
 on:
   push:
-    branches: [main, total-war]
+    branches: [main, total-war, total-war-expansion]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -39,10 +39,16 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq mingw-w64 cmake ninja-build curl xz-utils ccache
+          sudo apt-get install -y -qq mingw-w64 cmake ninja-build curl xz-utils ccache zlib1g-dev
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           echo "CCACHE_MAXSIZE=500M" >> "$GITHUB_ENV"
+      - name: Expansion metadata tests (no game data)
+        run: |
+          python3 -m unittest discover -s tools/data -p test_expansion.py -v
+          mkdir -p build-expansion-tests
+          g++ -std=c++17 -Wall -Wextra -Werror tools/data/test_dat_profile.cpp -lz -o build-expansion-tests/test_dat_profile
+          (cd build-expansion-tests && ./test_dat_profile)
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ccache
@@ -60,6 +66,22 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat windows/build/OpenAoK/SHA256SUMS.txt | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Package independent expansion development milestone
+        if: github.ref == 'refs/heads/total-war-expansion'
+        run: |
+          mkdir -p windows/build/OpenAoK/docs/expansion
+          cp docs/expansion/*.md windows/build/OpenAoK/docs/expansion/
+          (cd windows/build/OpenAoK && find . -type f ! -name SHA256SUMS.txt -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sed 's|  \./|  |' > SHA256SUMS.txt)
+          mkdir -p dist-expansion
+          cp windows/build/OpenAoK/SHA256SUMS.txt dist-expansion/FILES-SHA256SUMS.txt
+          (cd windows/build && zip -qr ../../dist-expansion/OpenAoK-TotalWar-Expanded-dev.zip OpenAoK)
+          (cd dist-expansion && sha256sum OpenAoK-TotalWar-Expanded-dev.zip > ZIP-SHA256SUMS.txt)
+          cat dist-expansion/ZIP-SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref == 'refs/heads/total-war-expansion'
+        with:
+          name: OpenAoK-TotalWar-Expanded-dev
+          path: dist-expansion
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: OpenAoK-windows
