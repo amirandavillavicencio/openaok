@@ -86,13 +86,15 @@ and classic default options.
    adds **x3.0**, **x5.0**, and **x10.0**, selectable in Options and via speed
    hotkeys (`+`/`-`).
 5. **Configurable Economy Options (`src/core/GameSetup.h`, `src/ecs/systems/WorkerSystem.cpp`, `src/ecs/Mortality.cpp`, `src/ecs/Trade.cpp`, `src/ecs/Relics.cpp`, `src/screens/Setup.cpp`)**:
-   - **Infinite Resources** (`--infinite-resources`, off by default): gathered
-     trees, mines, bushes, farms, fish, and animal carcasses do not deplete or
-     rot away.
+   - **Inexhaustible Resources** (`--infinite-resources`): enabled by default
+     in the local game lobby and can be turned off there. Gathered trees,
+     mines, bushes, farms, fish, and animal carcasses do not deplete or rot
+     away. The CLI and `GameSetup` defaults remain off.
    - **Fast Economy** (`--fast-economy`, off by default): 3x gathering speed,
      2x villager carry capacity, 2x construction speed, and 2x trade & relic gold.
-   - Both options are disabled by default and serialized in multiplayer wire
-     protocol (`src/net/Wire.cpp`) and saved games (`src/save/Save.cpp`).
+   - Fast Economy is disabled by default. Both options are serialized in the
+     multiplayer wire protocol (`src/net/Wire.cpp`) and saved games
+     (`src/save/Save.cpp`).
 
 ---
 
