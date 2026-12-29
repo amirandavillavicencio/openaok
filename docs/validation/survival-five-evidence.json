@@ -1,0 +1,193 @@
+{
+  "legacy_decisions": [
+    {
+      "clock_ms": 302256,
+      "reason": "resign-command",
+      "candidate": 2,
+      "active_mask": 62,
+      "standing": 62,
+      "defeated": 0,
+      "winners": 0
+    },
+    {
+      "clock_ms": 302384,
+      "reason": "resign-command",
+      "candidate": 3,
+      "active_mask": 62,
+      "standing": 58,
+      "defeated": 4,
+      "winners": 0
+    },
+    {
+      "clock_ms": 302512,
+      "reason": "resign-command",
+      "candidate": 4,
+      "active_mask": 62,
+      "standing": 50,
+      "defeated": 12,
+      "winners": 0
+    },
+    {
+      "clock_ms": 302640,
+      "reason": "resign-command",
+      "candidate": 5,
+      "active_mask": 62,
+      "standing": 34,
+      "defeated": 28,
+      "winners": 0
+    },
+    {
+      "clock_ms": 303408,
+      "reason": "last-surviving-side",
+      "candidate": 1,
+      "active_mask": 62,
+      "standing": 2,
+      "defeated": 60,
+      "winners": 0
+    },
+    {
+      "clock_ms": 303408,
+      "reason": "outcome",
+      "candidate": 1,
+      "active_mask": 62,
+      "standing": 2,
+      "defeated": 60,
+      "winners": 2
+    }
+  ],
+  "corrected_runs": {
+    "regicide": {
+      "clock_ms": 360000,
+      "standing": 46,
+      "defeated": 16,
+      "winners": 0,
+      "over": false,
+      "seed": 1798543764,
+      "size": 120,
+      "population": 10000,
+      "condition": 1
+    },
+    "random-map": {
+      "clock_ms": 360000,
+      "standing": 6,
+      "defeated": 56,
+      "winners": 0,
+      "over": false,
+      "seed": 1798544327,
+      "size": 120,
+      "population": 10000,
+      "condition": 1
+    },
+    "deathmatch": {
+      "clock_ms": 360000,
+      "standing": 54,
+      "defeated": 8,
+      "winners": 0,
+      "over": false,
+      "seed": 1798544701,
+      "size": 120,
+      "population": 10000,
+      "condition": 1
+    }
+  },
+  "legacy_setup": {
+    "seed": 1798545253,
+    "map": "Fortress",
+    "size": 120,
+    "population": 10000,
+    "condition": 1,
+    "regicide": true
+  },
+  "legacy_roster_before_first_resignation": [
+    {
+      "id": 1,
+      "active": true,
+      "computer": false,
+      "team": 0,
+      "king": true,
+      "living_entities": 7,
+      "shares_victory": [
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": 2,
+      "active": true,
+      "computer": true,
+      "team": 0,
+      "king": true,
+      "living_entities": 22,
+      "shares_victory": [
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": 3,
+      "active": true,
+      "computer": true,
+      "team": 0,
+      "king": true,
+      "living_entities": 22,
+      "shares_victory": [
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": 4,
+      "active": true,
+      "computer": true,
+      "team": 0,
+      "king": true,
+      "living_entities": 23,
+      "shares_victory": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": 5,
+      "active": true,
+      "computer": true,
+      "team": 0,
+      "king": true,
+      "living_entities": 20,
+      "shares_victory": [
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ]
+    }
+  ]
+}
