@@ -238,7 +238,19 @@ void ScaleTotalWar(Turn& turn) {
                 }
             }
         }
-        if (static_cast<int>(c.villagers.size()) < target_villagers) {
+        // The scripts advance at their own civilian thresholds. Leave the
+        // Town Center's queue to drain then: can-research requires it idle.
+        // Otherwise the Total War villager target keeps it busy for hours.
+        static constexpr const char* kAgeThresholds[] = {
+            "civ-dark-rush", "civ-dark", "civ-feudal",
+        };
+        int age_threshold = 0;
+        const int next_age = ECS::Techs::NextAgeTech(registry, turn.player);
+        const bool age_ready = c.age >= 0 && c.age < 3 && next_age >= 0 &&
+            Script::Constant(*turn.program, kAgeThresholds[c.age], age_threshold) &&
+            static_cast<int>(c.villagers.size()) >= age_threshold &&
+            ECS::Techs::Available(registry, turn.player, next_age);
+        if (!age_ready && static_cast<int>(c.villagers.size()) < target_villagers) {
             std::vector<entt::entity> tcs;
             for (const Census::Site& s : c.buildings) {
                 if (!s.complete || s.unit_id != vill_rules->train_loc) continue;
