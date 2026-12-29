@@ -169,6 +169,14 @@ Outcome Run(Source source, bool infinite) {
     const Core::ResourceType type = TypeOf(source);
     const int slot = static_cast<int>(type);
     const int stock_before = ECS::Players::Stock(*p1, type);
+    if (source == Source::Deer || source == Source::Boar) {
+        // Predators on the generated map are outside this carcass check.
+        // Keep its hunter alive long enough to exercise the resource path.
+        if (auto* health = reg.try_get<C::Health>(villager)) {
+            health->current_hp = 1000000;
+            health->max_hp = 1000000;
+        }
+    }
     ECS::Orders::Execute(reg, grid, Core::GatherCommand{villager, node, 1});
     // Deer and boar flee from a villager. Kill the placed animal after the
     // gather order so the test measures the lasting carcass resource, without
