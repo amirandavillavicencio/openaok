@@ -116,6 +116,21 @@ Outcome Run(Source source, bool infinite) {
     const C::Vector2D from = reg.get<C::Transform>(villager).position;
     const auto& start = sim.player_starts[0];
 
+    auto open_tile = [&]() {
+        for (int radius = 3; radius <= 8; ++radius) {
+            for (int dy = -radius; dy <= radius; ++dy) {
+                for (int dx = -radius; dx <= radius; ++dx) {
+                    if (std::abs(dx) != radius && std::abs(dy) != radius) continue;
+                    const int x = start.first + dx;
+                    const int y = start.second + dy;
+                    if (grid.InBounds(x, y) && grid.IsWalkable(x, y))
+                        return C::Vector2D{Core::Fixed32(x), Core::Fixed32(y)};
+                }
+            }
+        }
+        return C::Vector2D{};
+    };
+
     entt::entity node = entt::null;
     if (source == Source::Farm) {
         node = ECS::Buildings::Place(reg, grid, cfg.GetUnitIdByName("FARM"), 1, start.first + 4, start.second + 4, true);
@@ -137,8 +152,8 @@ Outcome Run(Source source, bool infinite) {
         }
     } else if (source == Source::Sheep || source == Source::Deer || source == Source::Boar) {
         const char* animal = source == Source::Sheep ? "SHEEPG" : source == Source::Deer ? "DEER" : "BOAR";
-        node = ECS::ScenarioWorld::Place(reg, grid, cfg.GetUnitIdByName(animal), 1,
-                                         {Core::Fixed32(start.first + 4), Core::Fixed32(start.second + 3)}, {}, 0);
+        node = ECS::ScenarioWorld::Place(reg, grid, cfg.GetUnitIdByName(animal), Core::PLAYER_GAIA,
+                                         open_tile(), {}, 0);
     } else {
         const int unit_class = source == Source::Gold ? 32 : source == Source::Stone ? 8
                              : source == Source::Wood ? 15 : source == Source::Berries ? 7 : 33;
