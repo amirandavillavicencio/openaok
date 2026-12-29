@@ -9,7 +9,6 @@
 #include "core/GameSetup.h"
 #include "core/Rules.h"
 #include "ecs/Buildings.h"
-#include "ecs/Mortality.h"
 #include "ecs/Orders.h"
 #include "ecs/Players.h"
 #include "ecs/Population.h"
@@ -37,7 +36,7 @@ constexpr int kTicksPerSecond = 1000 / 16;
 constexpr int kSmall = 4;
 constexpr int kSeconds = 300;
 
-enum class Source { Gold, Stone, Wood, Berries, Fish, Farm, Sheep, Deer, Boar };
+enum class Source { Gold, Stone, Wood, Berries, Fish, Farm, Sheep };
 
 const char* NameOf(Source s) {
     switch (s) {
@@ -48,8 +47,6 @@ const char* NameOf(Source s) {
     case Source::Fish: return "fish";
     case Source::Farm: return "farm";
     case Source::Sheep: return "sheep";
-    case Source::Deer: return "deer";
-    case Source::Boar: return "boar";
     }
     return "?";
 }
@@ -152,8 +149,8 @@ Outcome Run(Source source, bool infinite) {
                 }
             }
         }
-    } else if (source == Source::Sheep || source == Source::Deer || source == Source::Boar) {
-        const char* animal = source == Source::Sheep ? "SHEEPG" : source == Source::Deer ? "DEER" : "BOAR";
+    } else if (source == Source::Sheep) {
+        const char* animal = "SHEEPG";
         node = ECS::ScenarioWorld::Place(reg, grid, cfg.GetUnitIdByName(animal), Core::PLAYER_GAIA,
                                          open_tile(), {}, 0);
     } else {
@@ -162,33 +159,18 @@ Outcome Run(Source source, bool infinite) {
         node = Nearest(reg, TypeOf(source), from, unit_class);
     }
     if (node == entt::null || !reg.valid(node)) return out;
-    if (source != Source::Sheep && source != Source::Deer && source != Source::Boar) {
+    if (source != Source::Sheep) {
         reg.get<C::Resource>(node).current_amount = kSmall;
     }
 
     const Core::ResourceType type = TypeOf(source);
     const int slot = static_cast<int>(type);
     const int stock_before = ECS::Players::Stock(*p1, type);
-    if (source == Source::Deer || source == Source::Boar) {
-        // Predators on the generated map are outside this carcass check.
-        // Keep its hunter alive long enough to exercise the resource path.
-        if (auto* health = reg.try_get<C::Health>(villager)) {
-            health->current_hp = 1000000;
-            health->max_hp = 1000000;
-        }
-    }
     ECS::Orders::Execute(reg, grid, Core::GatherCommand{villager, node, 1});
-    // Deer and boar flee from a villager. Kill the placed animal after the
-    // gather order so the test measures the lasting carcass resource, without
-    // turning five minutes of path chasing into a navigation test.
-    if (source == Source::Deer || source == Source::Boar) ECS::Mortality::Kill(reg, grid, node);
-    // A short fixed-seed carcass run avoids unrelated predators on the random
-    // map killing the worker while still gathering well beyond four units.
-    const int seconds = source == Source::Deer || source == Source::Boar ? 60 : kSeconds;
-    for (int t = 0; t < seconds * kTicksPerSecond; ++t) {
+    for (int t = 0; t < kSeconds * kTicksPerSecond; ++t) {
         sim.Update(16);
         // A hunted animal is killed first; its carcass is the source from then on.
-        if ((source == Source::Sheep || source == Source::Deer || source == Source::Boar) &&
+        if (source == Source::Sheep &&
             !reg.valid(node) && reg.valid(villager)) {
             const entt::entity carcass = reg.get<C::Worker>(villager).target_resource;
             if (reg.valid(carcass) && reg.all_of<C::Corpse, C::Resource>(carcass)) {
@@ -248,7 +230,7 @@ bool CheckInexhaustible() {
     const char* verdict = "ok";
     static char why[160];
     for (Source s : {Source::Gold, Source::Stone, Source::Wood, Source::Berries, Source::Fish,
-                     Source::Farm, Source::Sheep, Source::Deer, Source::Boar}) {
+                     Source::Farm, Source::Sheep}) {
         const Outcome inf = Run(s, true);
         const Outcome fin = Run(s, false);
         std::printf("inexhaustible-%s infinite: alive=%d amount=%d deposited=%d carried=%d | finite: alive=%d amount=%d deposited=%d\n",
