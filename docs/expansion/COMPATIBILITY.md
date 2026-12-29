@@ -43,10 +43,12 @@ classic package, not from the HD/DE editions or a manually invented table.
 | Civ selection | `Setup.cpp` has local list and random choice fixed at 13; `net/Lobby.cpp` clamps and randomizes at 13 | Shared validated civilization catalog, preserving data IDs, with lobby protocol/profile identity |
 | Tech tree | `TechTree.cpp` fixes civ count at 13; extractor reads the DAT tree | Dynamic validated catalog and correct per-profile strings, icons and layout |
 | Rules/IDs | `Core::Rules::Tables` uses vectors for units, techs, effects and civs; several graphics/sound IDs use signed 16-bit fields | Inventory actual ranges and cross-references before widening anything; no evidence of an arbitrary 13-civ rules-vector limit |
+| Per-civ unit definitions | `DumpRules` exports full unit rules from the first playable civ with Gaia fallback; other civs export enabled IDs/resources, not their full unit overrides | A successful mod DAT dump is not a complete mod inventory; compare all civ tables and preserve overrides before runtime import |
+| Effects | `Core::Rules::EffectType`/`ecs/Effects.cpp` cover types 0..6 and 101..103 | Detect and reject unsupported profile effect types/attributes before enabling play; implement only verified requirements |
 | Graphics | Classic DRS/SLP readers exist; building-art extraction recognizes E/F/M/W architecture suffixes | Profile archive priority, palettes, new architecture names and per-civ HUD art; file extension alone is not proof of compatibility |
 | AI | `Language.cpp` civ symbols cover Gaia + original 13; `Brain.cpp` loads original Petersen scripts from 60001..60027; `Things.cpp` caches 64 civs with fallback | Inventory PER/AI dependencies, constants, facts/actions and unsupported UserPatch commands; deterministic implementations and tests |
 | Random maps | Existing generator interprets original scripts; extra mods may use new tokens/objects | Audit RMS dependencies, terrain/object IDs and unsupported directives on real scripts |
-| Saves | `save/Save.cpp` uses magic, version 12 and a rules fingerprint; civ and tech data are serialized | Include complete expansion identity/archive/script provenance and test matching/mismatched save loads |
+| Saves | `save/Save.cpp` uses magic, version 12 and a structure-layout fingerprint, not a resource-content fingerprint; civ and tech data are serialized | Include complete expansion identity/archive/script provenance and test matching/mismatched save loads |
 | Diplomacy/victory | Existing corrected Total War logic and `SurvivalFiveCheck.cpp` retained | Re-run with every admitted profile, especially Regicide king IDs and AI resign scripts |
 
 Classic mod packages commonly include DAT rules, DRS resource tables, SLP

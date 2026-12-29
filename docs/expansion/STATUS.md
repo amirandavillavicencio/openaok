@@ -2,7 +2,7 @@
 
 ## Isolation
 
-All task work is in `%USERPROFILE%\Downloads\OpenAoK-Expansion-Dev`, branch
+Source edits and game operations are confined to `%USERPROFILE%\Downloads\OpenAoK-Expansion-Dev`, branch
 `total-war-expansion`. Initial working tree was clean. Base commit:
 `40a45f767964a09959da5625f218afaf7450efca`.
 No protected playable directory or original game installation was inspected,
@@ -46,10 +46,17 @@ redistribution are distinct requirements.
   scratch. No privilege elevation or security changes requested. Tests moved
   from TemporaryDirectory to normal workspace fixture directories; their next
   execution is assigned to GitHub Actions, not another blocked local attempt.
+  The first attempt used the Python default TEMP location; it was stopped.
+  No blocked temporary directory was force-cleaned or had its ACL changed.
 - No local CMake/C++ compiler found on PATH. Local compilation was not attempted.
 - Direct Git network access failed through configured proxy `127.0.0.1`.
   That path was stopped. Authorized GitHub connector is used for publication;
   proxy settings are unchanged.
+- Local `git add` failed because `.git/index.lock` cannot be created; `.git`
+  is read-only under this session's filesystem policy. No retry or escalation.
+  Commits are created on the authorized GitHub connector. Local working files
+  remain present, but local HEAD/upstream metadata cannot be synchronized in
+  this session (upstream still names origin/total-war; no push targets it).
 - No `tools/check_determinism.sh` run: needs compiler and private original data.
   The existing CI simulation floating-point source gate remains enabled.
 - New C++ header tests and Python metadata tests use generated fixtures only.
@@ -65,7 +72,7 @@ redistribution are distinct requirements.
 | Legitimate victory/defeat, no premature surrender | Not executed; previous evidence in docs/survival-five-player.md belongs to earlier builds |
 | High population, Massive/Colossal | Not executed |
 | Save/load | Not executed |
-| Windows compilation / new fixture tests | GitHub Actions results must be recorded separately after the run |
+| Windows compilation / new fixture tests | Passed in Actions; see BUILD-RESULTS.md for exact source commit, tests and hashes |
 
 ## Continue from here
 
