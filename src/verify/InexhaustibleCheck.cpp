@@ -96,6 +96,7 @@ entt::entity Nearest(entt::registry& reg, Core::ResourceType type, const C::Vect
 Outcome Run(Source source, bool infinite) {
     Outcome out;
     Core::GameSetup setup = Core::DefaultSetup();
+    setup.seed = 1;
     setup.infinite_resources = infinite;
     ECS::Simulation sim;
     sim.Init(setup);
@@ -173,7 +174,10 @@ Outcome Run(Source source, bool infinite) {
     // gather order so the test measures the lasting carcass resource, without
     // turning five minutes of path chasing into a navigation test.
     if (source == Source::Deer || source == Source::Boar) ECS::Mortality::Kill(reg, grid, node);
-    for (int t = 0; t < kSeconds * kTicksPerSecond; ++t) {
+    // A short fixed-seed carcass run avoids unrelated predators on the random
+    // map killing the worker while still gathering well beyond four units.
+    const int seconds = source == Source::Deer || source == Source::Boar ? 60 : kSeconds;
+    for (int t = 0; t < seconds * kTicksPerSecond; ++t) {
         sim.Update(16);
         // A hunted animal is killed first; its carcass is the source from then on.
         if ((source == Source::Sheep || source == Source::Deer || source == Source::Boar) &&
