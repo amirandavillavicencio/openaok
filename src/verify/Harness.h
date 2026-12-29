@@ -586,4 +586,3 @@ bool CheckTotalWar();
 bool CheckFontFallback();
 
 } // namespace Verify
-
