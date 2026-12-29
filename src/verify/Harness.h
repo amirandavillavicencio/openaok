@@ -17,6 +17,7 @@ class Simulation;
 namespace Verify {
 bool CheckVictoryBoundaries();
 bool CheckVictoryIntegrity();
+bool CheckSurvivalFive();
 bool CheckVictoryEndurance();
 
 // A digest of the world's state -- every entity's place, hit points, owner and
@@ -585,3 +586,4 @@ bool CheckTotalWar();
 bool CheckFontFallback();
 
 } // namespace Verify
+
