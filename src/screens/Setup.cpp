@@ -234,7 +234,10 @@ void ResetSettings(Setup& s) {
     s.all_techs = CheckBox{SDL_Rect{613, 401, 24, 26}, false};
     s.record = CheckBox{SDL_Rect{740, 401, 24, 26}, false};
     s.cheats = CheckBox{SDL_Rect{613, 429, 24, 26}, false};
-    s.infinite_resources = CheckBox{SDL_Rect{613, 457, 24, 26}, false};
+    // Total War: inexhaustible natural resources are on by default in the
+    // lobby, and can be unticked. GameSetup's own default stays off so that
+    // saves, replays and the self-checks keep the original rules.
+    s.infinite_resources = CheckBox{SDL_Rect{613, 457, 24, 26}, true};
     s.fast_economy = CheckBox{SDL_Rect{740, 457, 24, 26}, false};
 }
 
@@ -412,7 +415,7 @@ std::vector<std::string> SummaryLines(const Setup& s) {
     lines.push_back(Format(9659, yes(game.cheats)));
     lines.push_back(Format(9712, game.population_limit));
     lines.push_back(Format(9797, yes(game.lock_teams)));
-    if (game.infinite_resources) lines.push_back(std::string("Infinite Resources: ") + yes(true));
+    if (game.infinite_resources) lines.push_back(std::string("Recursos inagotables: ") + yes(true));
     if (game.fast_economy) lines.push_back(std::string("Fast Economy: ") + yes(true));
     return lines;
 }
@@ -543,8 +546,10 @@ void DrawLobby(SDL_Renderer* r, const Pointer& p) {
                      Align::Right, false);
             DrawCheckBox(r, theme, *c.c, p.x, p.y, p.held);
         }
-        DrawText(r, Text::kGeorgia9B, s.infinite_resources.box.x - 7, s.infinite_resources.box.y + 5,
-                 "Infinite Res.", ink, ink, Align::Right, false);
+        DrawText(r, Text::kGeorgia9B, s.infinite_resources.box.x - 7, s.infinite_resources.box.y - 1,
+                 "Recursos", ink, ink, Align::Right, false);
+        DrawText(r, Text::kGeorgia9B, s.infinite_resources.box.x - 7, s.infinite_resources.box.y + 11,
+                 "inagotables", ink, ink, Align::Right, false);
         DrawCheckBox(r, theme, s.infinite_resources, p.x, p.y, p.held);
         DrawText(r, Text::kGeorgia9B, s.fast_economy.box.x - 7, s.fast_economy.box.y + 5,
                  "Fast Econ.", ink, ink, Align::Right, false);
@@ -783,8 +788,10 @@ void DrawSingle(SDL_Renderer* r, const Pointer& p) {
     for (const CheckBox* c : {&s.team_together, &s.lock_teams, &s.all_techs, &s.record}) {
         DrawCheckBox(r, theme, *c, p.x, p.y, p.held);
     }
-    DrawText(r, Text::kGeorgia9B, s.infinite_resources.box.x - 7, s.infinite_resources.box.y + 5,
-             "Infinite Res.", ink, ink, Align::Right, false);
+    DrawText(r, Text::kGeorgia9B, s.infinite_resources.box.x - 7, s.infinite_resources.box.y - 1,
+             "Recursos", ink, ink, Align::Right, false);
+    DrawText(r, Text::kGeorgia9B, s.infinite_resources.box.x - 7, s.infinite_resources.box.y + 11,
+             "inagotables", ink, ink, Align::Right, false);
     DrawCheckBox(r, theme, s.infinite_resources, p.x, p.y, p.held);
     DrawText(r, Text::kGeorgia9B, s.fast_economy.box.x - 7, s.fast_economy.box.y + 5,
              "Fast Econ.", ink, ink, Align::Right, false);
