@@ -158,6 +158,7 @@ int Run(int ticks) {
     if (runs("victoryintegrity")) ok &= CheckVictoryIntegrity();
     if (runs("survivalfive")) ok &= CheckSurvivalFive();
     if (runs("victoryendurance")) ok &= CheckVictoryEndurance();
+    if (runs("inexhaustible")) ok &= CheckInexhaustible();
     if (runs("cheats")) ok &= CheckCheats();
     if (runs("scenario")) ok &= CheckScenario();
     if (runs("waypoints")) ok &= CheckWaypoints();
