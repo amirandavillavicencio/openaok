@@ -156,6 +156,7 @@ int Run(int ticks) {
     if (runs("modes")) ok &= CheckModes();
     if (runs("victoryboundaries")) ok &= CheckVictoryBoundaries();
     if (runs("victoryintegrity")) ok &= CheckVictoryIntegrity();
+    if (runs("survivalfive")) ok &= CheckSurvivalFive();
     if (runs("victoryendurance")) ok &= CheckVictoryEndurance();
     if (runs("cheats")) ok &= CheckCheats();
     if (runs("scenario")) ok &= CheckScenario();
@@ -167,3 +168,4 @@ int Run(int ticks) {
 }
 
 } // namespace Verify
+
