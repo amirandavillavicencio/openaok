@@ -9,6 +9,7 @@
 #include "core/GameSetup.h"
 #include "core/Rules.h"
 #include "ecs/Buildings.h"
+#include "ecs/Mortality.h"
 #include "ecs/Orders.h"
 #include "ecs/Players.h"
 #include "ecs/Population.h"
@@ -168,6 +169,10 @@ Outcome Run(Source source, bool infinite) {
     const int slot = static_cast<int>(type);
     const int stock_before = ECS::Players::Stock(*p1, type);
     ECS::Orders::Execute(reg, grid, Core::GatherCommand{villager, node, 1});
+    // Deer and boar flee from a villager. Kill the placed animal after the
+    // gather order so the test measures the lasting carcass resource, without
+    // turning five minutes of path chasing into a navigation test.
+    if (source == Source::Deer || source == Source::Boar) ECS::Mortality::Kill(reg, grid, node);
     for (int t = 0; t < kSeconds * kTicksPerSecond; ++t) {
         sim.Update(16);
         // A hunted animal is killed first; its carcass is the source from then on.
