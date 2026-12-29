@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cstdlib>
 #include <iostream>
 
 #include "ai/Census.h"
@@ -151,9 +152,41 @@ void Think(entt::registry& registry, Physics::Grid& grid, Brains& table, Brain& 
     turn.player = brain.player;
     turn.now_ms = table.now_ms;
     Pass(turn);
+    const int fired = turn.fired;
     Executor::Run(turn);
 
     Executor::Refresh(turn);
+    // Opt-in, read-only snapshot at one-minute boundaries. It does not feed
+    // decisions or consume the brain RNG, so it leaves simulation state alone.
+    if (std::getenv("AOE_AI_DIAG") != nullptr && table.now_ms % 60000 < kThinkMs) {
+        int complete = 0, building = 0, busy = 0;
+        for (const Census::Site& site : census.buildings) {
+            if (site.complete) {
+                ++complete;
+                if (!site.idle) ++busy;
+            } else {
+                ++building;
+            }
+        }
+        std::cerr << "[AI-DIAG] ms=" << table.now_ms
+                  << " player=" << int{brain.player} << " age=" << census.age
+                  << " pop=" << census.population << "/" << census.capacity
+                  << "/" << census.population_limit
+                  << " villagers=" << census.villagers.size()
+                  << " idle_villagers=" << census.idle_villagers.size()
+                  << " gatherers=" << census.gatherers[0] << "," << census.gatherers[1]
+                  << "," << census.gatherers[2] << "," << census.gatherers[3]
+                  << " builders=" << census.builders
+                  << " stock=" << census.stock[0] << "," << census.stock[1]
+                  << "," << census.stock[2] << "," << census.stock[3]
+                  << " buildings=" << complete << " foundations=" << building
+                  << " busy_buildings=" << busy
+                  << " military=" << census.military.size()
+                  << " idle_military=" << census.idle_military.size()
+                  << " attack_groups=" << brain.attack_groups.size()
+                  << " fired_rules=" << fired
+                  << " resign=" << brain.resigned << '\n';
+    }
     for (int r = 0; r < 4; ++r) mind.last_stock[static_cast<size_t>(r)] = census.stock[r];
     mind.stock_seen = true;
 }
