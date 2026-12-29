@@ -1,69 +1,66 @@
-# Auditoría inicial de estancamiento de IA
+# Seguimiento de actividad de IA y recursos inagotables
 
-Base: rama remota `total-war`, commit `40a45f767964a09959da5625f218afaf7450efca`.
-Este hito agrega observación, sin cambios de estrategia ni nuevas ventajas a la IA.
+## Cambios en `total-war-ai`
 
-## Estado de reproducción
+- El lobby local activa por defecto los recursos inagotables y permite
+  desactivarlos. No se añadió una segunda opción: se conserva
+  `GameSetup::infinite_resources` y su serialización. El valor por defecto de
+  `GameSetup` y de la línea de comandos sigue desactivado.
+- Con la opción activa, recolectar conserva la cantidad de la fuente. El
+  aldeano todavía recoge hasta su capacidad, camina y deposita normalmente;
+  el coste de unidades no cambia. La misma opción evita que se pudran las
+  carcasas.
+- El freno de cola del centro urbano para avanzar de edad solo se aplica
+  cuando la IA puede pagar la edad. Se conserva el umbral de viabilidad 10.
+  No se cambiaron indiscriminadamente constantes de los scripts originales.
 
-Aún no se ha reproducido el estancamiento con una partida nueva de esta rama.
-GitHub Actions compila sin datos propietarios; el checkout institucional impidió
-crear `%USERPROFILE%\\Downloads\\OpenAoK-AI-Dev` (acceso denegado). No se
-intentó elevación ni un segundo comando de creación. No se ha tocado el entorno
-de expansión ni ninguna instalación jugable. No hay un paquete privado de datos
-en el entorno independiente. Por tanto **ninguna causa del estancamiento está
-confirmada** y no corresponde cambiar todavía la planificación económica/militar.
+## Verificación focalizada de fuentes
 
-## Riesgos observados en el código, pendientes de probar
+`AOE_VERIFY_ONLY=inexhaustible` usa fuentes con cuatro unidades y las trabaja
+durante 300 segundos simulados. Comprueba oro, piedra, madera, bayas, peces,
+granjas y una oveja cazada; exige que una fuente con opción activa permanezca
+en cuatro y que al menos doce unidades lleguen al depósito. Compara con la
+misma fuente finita, que se agota. También comprueba que entrenar aldeanos
+sigue cobrando su precio original.
 
-- `Brain.cpp` ejecuta una pasada aproximadamente cada 1000 ms simulados por IA,
-  escalonada 125 ms por asiento. Si una pasada supera su presupuesto de CPU,
-  una velocidad acelerada puede agravar el retraso real. No hay medida de CPU aún.
-- La corrección previa deja `five-percent-pop` fuera de las constantes escaladas.
-  `pop-cap`, `unit-max`, `deathmatch-unit-max`, 10, 15, 20 y 30 por ciento
-  sí escalan de 200 a 10.000. Cada uso debe revisarse con las reglas reales.
-- `Executor::ScaleTotalWar` calcula aldeanos objetivo como
-  `clamp(pop_limit/5, 80, 350)`: pide 80 desde el comienzo en límites
-  mayores que 200 y nunca más de 350, incluso con capacidad de 10.000.
-  El número puede presionar la comida o limitar la economía avanzada. Es una
-  hipótesis, no una causa demostrada.
-- El objetivo de centros urbanos es `clamp(pop_limit/400, 3, 10)` y el de
-  cada tipo de edificio militar `clamp(pop_limit/200, 3, 18)`. Puede crear
-  prioridades tempranas y topes tardíos. Hay que medir colocación, recursos y
-  colas antes de modificarlos.
-- `ScaleTotalWar` vuelve inmediatamente si no hay centro urbano. La lógica
-  normal de scripts y economía aún corre; falta verificar si reconstruye uno.
-- `Executor::Train/Research/Build` devuelven false por recursos, cupo,
-  disponibilidad, cola/edificio o construcción fallida. Sin métricas de rechazo
-  no es posible atribuir una pausa a una causa concreta.
+El escenario se ejecuta con datos locales del usuario. Los recursos
+propietarios no se guardan en Git ni se incluyen en el artefacto. La prueba
+usa el transporte y depósitos normales, no entrega recursos directamente.
 
-## Instrumentación agregada
+## Partidas IA contra IA
 
-Con `AOE_AI_DIAG=1`, `Brain.cpp` escribe una línea `[AI-DIAG]` por IA
-cada minuto simulado, a stderr. Incluye tiempo, asiento, edad, población/cupo,
-aldeanos y militares activos/inactivos, recolectores por recurso, constructores,
-reservas, edificios terminados/en obra/ocupados, grupos de ataque, reglas
-activadas en la pasada y estado de rendición. Se toma después de las decisiones
-y no alimenta la IA ni usa su generador aleatorio. Sin la variable, la
-simulación usa el camino anterior. El registro no mide todavía órdenes
-completadas, tasa de recolección, fallos de navegación, CPU ni causa de
-rechazo; esos campos requieren una segunda instrumentación focalizada.
+Semilla 424242, Arabia normal, dificultad máxima, dos IA. La población es el
+límite configurado por jugador.
 
-## Protocolo de reproducción
+| Revisión / configuración | Límite | Tiempo simulado | Observación |
+| --- | ---: | ---: | --- |
+| Base `total-war`, recursos finitos | 10.000 | 30 min | Ambas IA seguían en Edad Oscura; ejércitos 0 y 24. |
+| Base `total-war`, recursos finitos | 10.000 | 60 min | Ambas seguían en Edad Oscura; 143/144 aldeanos, ejércitos 0/29. |
+| `total-war-ai`, inagotables | 10.000 | 30 min | Ambas llegaron a Feudal; 65/60 aldeanos y ejércitos 18/80. |
+| `total-war-ai`, inagotables | 10.000 | hasta 45 min | Infracción de acceso a memoria `0xC0000005`; justo antes, una IA tenía 76 aldeanos, 214 militares y 10 grupos de ataque. |
+| `total-war-ai`, inagotables | 200 | 60 min | Una IA llegó a Imperial, con 61 aldeanos y ejército de 96; la otra fue eliminada. |
+| Regicida, inagotables | 10.000 | 30 min | Partida terminó por eliminación; superviviente Feudal, 59 aldeanos y ejército de 105. |
+| Combate total, inagotables | 10.000 | 30 min | Partida terminó por eliminación; superviviente Castillo, 52 aldeanos y ejército de 448. |
 
-1. Obtener acceso autorizado a `OpenAoK-AI-Dev` y copiar a él los datos
-   originales en modo lectura desde una fuente expresamente identificada.
-   No ejecutar pruebas en carpetas jugables.
-2. Compilar la rama `total-war-ai` o usar su artefacto Windows en esa copia.
-   Registrar hashes del ejecutable y datos de entrada.
-3. Con la misma semilla/configuración, comparar la base `total-war` y esta
-   instrumentación; empezar con IA contra IA 200 y 10.000 en un mapa normal,
-   luego Massive, Regicida y Combate total. Capturar al menos 30 minutos
-   simulados si los recursos y el tiempo de CPU lo permiten.
-4. Marcar estancamiento solo con jugador vivo, recursos/espacio disponibles y
-   ausencia persistente de producción, construcción, investigación, recolección
-   y ofensiva. Registrar pérdidas, rendición y victoria por separado.
-5. Seguir el primer minuto donde caiga la actividad, habilitar trazas de
-   reglas/órdenes y reproducir el bloqueo exacto con la misma semilla. Solo
-   entonces implementar una corrección y comparar 30/60/120 minutos.
+Regicida, Combate total y Arabia se ejecutaron en el binario Windows CI de
+esta rama, con los recursos originales copiados solo al directorio de trabajo.
+Los grupos de ataque son una métrica de planificación de ofensiva, no una
+medición de daño efectivo.
 
-Este hito no afirma reparación de la IA ni resultados de partidas prolongadas.
+## Límite pendiente: infracción de memoria
+
+La caída también se reproduce con `infinite_resources` activo, así que no se
+explica por el agotamiento de una fuente. Se observó cerca del minuto 45 en
+una partida de 10.000. No hay un volcado utilizable ni una traza simbólica en
+este entorno; por ello no se atribuye a una causa concreta ni se presenta una
+reparación especulativa. Se debe retomar con un volcado de la misma
+reproducción antes de tocar combate, eliminación o asignación de memoria.
+
+## Alcance pendiente
+
+- Las partidas prolongadas de 10.000 no quedaron verificadas hasta 60 minutos
+  con este binario porque la infracción ocurre antes.
+- La prueba de recursos cubre una oveja cazada; ciervos y jabalíes no se usan
+  como casos independientes del mismo escenario de recolección.
+- Los resultados de 30 y 60 minutos describen actividad observada y no
+  demuestran que cada IA pueda sostener la guerra indefinidamente.
