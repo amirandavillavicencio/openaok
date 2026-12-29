@@ -23,8 +23,10 @@ def build_dumper():
     """Builds dump_dat if it is missing or older than its source. Where the
     source is not there (the Windows download), the dumper given is used."""
     source = os.path.join(HERE, 'dump_dat.cpp')
+    dependencies = [os.path.join(HERE, name) for name in ('dump_dat.cpp', 'dat_profile.h')]
     if os.path.exists(DUMPER) and (not os.path.exists(source) or
-                                   os.path.getmtime(DUMPER) > os.path.getmtime(source)):
+                                   all(os.path.getmtime(DUMPER) > os.path.getmtime(path)
+                                       for path in dependencies)):
         return
     try:
         subprocess.run(['cmake', '-S', HERE, '-B', BUILD_DIR, '-DCMAKE_BUILD_TYPE=Release'],

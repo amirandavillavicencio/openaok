@@ -15,7 +15,7 @@ set(GENIEUTILS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/genieutils" CA
 add_subdirectory(${GENIEUTILS_DIR} genieutils)
 
 add_executable(dump_dat dump_dat.cpp)
-target_include_directories(dump_dat PRIVATE ${GENIEUTILS_DIR}/include)
+target_include_directories(dump_dat PRIVATE ${GENIEUTILS_DIR}/include ${GENIEUTILS_DIR}/extern/miniz)
 target_link_libraries(dump_dat PRIVATE genieutils)
 if(MINGW)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/dump_dat.rc")

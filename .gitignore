@@ -38,3 +38,6 @@ __pycache__/
 /docs/.vitepress/cache/
 /docs/.vitepress/dist/
 /.local-test/
+
+# Private expansion inputs and reports: never publish mod or game resources.
+/private-expansion/

@@ -7,6 +7,7 @@
 //
 // Usage: dump_dat <empires2.dat>
 #include <genie/dat/DatFile.h>
+#include "dat_profile.h"
 
 #include <algorithm>
 #include <set>
@@ -551,14 +552,18 @@ void DumpTables(const genie::DatFile& dat) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
-        std::fprintf(stderr, "usage: dump_dat <empires2.dat>\n");
+    if (argc != 2 && (argc != 4 || std::string(argv[2]) != "--game-version")) {
+        std::fprintf(stderr, "usage: dump_dat <empires2.dat> [--game-version aok|aoc|up15]\n"
+                             "aoc/up15 are diagnostic readers, not engine compatibility claims.\n");
         return 2;
     }
 
     genie::DatFile dat;
-    dat.setGameVersion(genie::GV_AoK);
     try {
+        const std::string profile = argc == 4 ? argv[3] : "aok";
+        DatProfile::Validate(argv[1], profile);
+        dat.setGameVersion(profile == "aoc" ? genie::GV_TC :
+                           profile == "up15" ? genie::GV_UP15 : genie::GV_AoK);
         dat.load(argv[1]);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "failed to read %s: %s\n", argv[1], error.what());
