@@ -1,6 +1,7 @@
 #include "verify/Harness.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "core/Command.h"
@@ -95,7 +96,6 @@ Outcome Run(Source source, bool infinite) {
     Outcome out;
     Core::GameSetup setup = Core::DefaultSetup();
     setup.infinite_resources = infinite;
-    if (source == Source::Fish) setup.map_script = "Coastal";
     ECS::Simulation sim;
     sim.Init(setup);
     auto& reg = sim.GetRegistry();
@@ -119,6 +119,22 @@ Outcome Run(Source source, bool infinite) {
     entt::entity node = entt::null;
     if (source == Source::Farm) {
         node = ECS::Buildings::Place(reg, grid, cfg.GetUnitIdByName("FARM"), 1, start.first + 4, start.second + 4, true);
+    } else if (source == Source::Fish) {
+        // Shore fish is villager-gatherable. Put one on an open tile near the
+        // Town Center so this check measures gathering, not coastal routing.
+        for (int radius = 3; radius <= 8 && node == entt::null; ++radius) {
+            for (int dy = -radius; dy <= radius && node == entt::null; ++dy) {
+                for (int dx = -radius; dx <= radius && node == entt::null; ++dx) {
+                    if (std::abs(dx) != radius && std::abs(dy) != radius) continue;
+                    const int x = start.first + dx;
+                    const int y = start.second + dy;
+                    if (!grid.InBounds(x, y) || !grid.IsWalkable(x, y)) continue;
+                    node = ECS::ScenarioWorld::Place(reg, grid, cfg.GetUnitIdByName("FISHS"),
+                                                     Core::PLAYER_GAIA,
+                                                     {Core::Fixed32(x), Core::Fixed32(y)}, {}, 0);
+                }
+            }
+        }
     } else if (source == Source::Sheep || source == Source::Deer || source == Source::Boar) {
         const char* animal = source == Source::Sheep ? "SHEEPG" : source == Source::Deer ? "DEER" : "BOAR";
         node = ECS::ScenarioWorld::Place(reg, grid, cfg.GetUnitIdByName(animal), 1,
