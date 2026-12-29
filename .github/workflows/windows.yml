@@ -60,18 +60,18 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat windows/build/OpenAoK/SHA256SUMS.txt | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - name: Package isolated AI diagnostic build
+      - name: Package isolated AI infinite-resources build
         if: github.ref == 'refs/heads/total-war-ai'
         run: |
           mkdir -p dist-ai
-          (cd windows/build && zip -qr ../../dist-ai/OpenAoK-TotalWar-AI-diagnostic.zip OpenAoK)
-          (cd dist-ai && sha256sum OpenAoK-TotalWar-AI-diagnostic.zip > ZIP-SHA256SUMS.txt)
+          (cd windows/build && zip -qr ../../dist-ai/OpenAoK-TotalWar-AI-Infinite.zip OpenAoK)
+          (cd dist-ai && sha256sum OpenAoK-TotalWar-AI-Infinite.zip > ZIP-SHA256SUMS.txt)
           cp windows/build/OpenAoK/SHA256SUMS.txt dist-ai/FILES-SHA256SUMS.txt
           cat dist-ai/ZIP-SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref == 'refs/heads/total-war-ai'
         with:
-          name: OpenAoK-TotalWar-AI-diagnostic
+          name: OpenAoK-TotalWar-AI-Infinite
           path: dist-ai
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
