@@ -249,7 +249,17 @@ void ScaleTotalWar(Turn& turn) {
         const bool age_ready = c.age >= 0 && c.age < 3 && next_age >= 0 &&
             Script::Constant(*turn.program, kAgeThresholds[c.age], age_threshold) &&
             static_cast<int>(c.villagers.size()) >= age_threshold &&
-            ECS::Techs::Available(registry, turn.player, next_age);
+            ECS::Techs::Available(registry, turn.player, next_age) &&
+            [&] {
+                // Only while the age can actually be paid for (escrow
+                // included, which the scripts fill for it). Holding the queue
+                // without the price froze villager production for good: a
+                // Feudal AI short of food stayed at its civ-feudal count all
+                // game, so it could never earn the Castle Age's price.
+                int count = 0;
+                const R::Cost* costs = Things::TechCosts(registry, turn.player, next_age, count);
+                return costs != nullptr && Things::Affords(c, *turn.mind, costs, count, true);
+            }();
         if (!age_ready && static_cast<int>(c.villagers.size()) < target_villagers) {
             std::vector<entt::entity> tcs;
             for (const Census::Site& s : c.buildings) {
